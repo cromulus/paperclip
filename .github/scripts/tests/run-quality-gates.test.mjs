@@ -41,3 +41,23 @@ test('findExistingComment: returns null when no signed comment exists', async ()
 
   assert.equal(comment, null);
 });
+
+test('summary reporting records failures without reading or writing PR comments', async () => {
+  const { reportQualityGates } = await import('../run-quality-gates.mjs');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'quality-summary-'));
+  try {
+    const summaryPath = join(dir, 'summary');
+    let comments = 0;
+    const reportComment = async () => { comments += 1; };
+    await reportQualityGates({ mode: 'summary', summaryPath, body: 'Missing tests', reportComment });
+    assert.equal(readFileSync(summaryPath, 'utf8'), 'Missing tests\n');
+    assert.equal(comments, 0);
+    await reportQualityGates({ mode: 'comment', body: 'Missing tests', reportComment });
+    assert.equal(comments, 1);
+    await assert.rejects(reportQualityGates({ mode: 'summary', reportComment }), /GITHUB_STEP_SUMMARY/);
+    await assert.rejects(reportQualityGates({ mode: 'typo', reportComment }), /Unknown quality report mode/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

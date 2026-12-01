@@ -2,7 +2,7 @@ name: commitperclip PR Review
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 # Always runs from base branch context — never executes PR code.
 # pull_request_target gives access to secrets for untrusted fork PRs.
@@ -23,7 +23,8 @@ jobs:
       - name: Checkout base branch (never PR code)
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: master
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
 
       - name: Dependency Review
         uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
@@ -36,7 +37,23 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Verify fork lockfile provenance
+        id: fork-locks
+        if: github.repository == 'cromulus/paperclip'
+        run: |
+          git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
+          node .github/scripts/lockfile-trust.mjs pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+
       - name: Generate commitperclip token
+        if: github.repository == 'paperclipai/paperclip'
         id: token
         run: |
           TOKEN=$(node .github/scripts/get-bot-token.mjs)
@@ -51,7 +68,9 @@ jobs:
         run: node .github/scripts/run-quality-gates.mjs
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.token.outputs.value }}
+          GH_TOKEN: ${{ steps.token.outputs.value || github.token }}
+          QUALITY_REPORT_MODE: ${{ github.repository == 'paperclipai/paperclip' && 'comment' || 'summary' }}
+          VERIFIED_LOCKFILE_WRITER: ${{ steps.fork-locks.outputs.writer }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -62,5 +81,5 @@ jobs:
           github.event.pull_request.user.login != 'dependabot[bot]' &&
           steps.quality.outcome == 'failure'
         run: |
-          echo "One or more quality gates failed. See commitperclip comment on the PR for details."
+          echo "One or more quality gates failed. See the job summary or commitperclip comment for details."
           exit 1

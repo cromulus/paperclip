@@ -109,3 +109,26 @@ The fork still adds SQL-aggregated dashboard charts, a ten-row recent-task read,
 activity-specific summary fetches, lazy dashboard transcripts, and deferred chat
 protocol cards and plugin widgets. Provider fixtures and local tests prove these
 contracts; they do not establish live Google consent or measured production latency.
+
+## Fork test qualification
+
+Use Node 24 and the pinned pnpm version. Run focused tests while editing, then
+qualify the final commit with every required job in `pr.yml`: policy, typechecks,
+workspace and server tests, builds, browser tests, and Runner checks. The `verify`
+and `e2e` aggregate jobs must pass. A green subset is not full qualification.
+Paid provider evaluations and platform-specific optional lanes report their own
+coverage; skipped jobs do not establish live provider behavior.
+
+The fork enables GitHub dependency graph and dependency review. PR metadata checks
+use the workflow token and write a job summary; they do not require upstream's
+private commitperclip key or post comments. The trusted base-branch lockfile policy
+allows same-repository upstream imports only when GitHub identifies this repository
+as a fork of `paperclipai/paperclip` and every changed controlled lock blob matches
+one ancestor of the canonical upstream master branch in the proposed history.
+Reporting-lock proofs must match that same snapshot with the root lock. Hand-edited
+locks, unrelated history, and cross-repository claims remain rejected.
+
+Policy and review workflow changes take effect from the trusted base branch. Test
+the policy implementation locally first, then verify the next PR against the new
+base after merging a bootstrap change. Never execute a PR's code in the privileged
+`pull_request_target` workflow.
