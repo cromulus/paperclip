@@ -859,7 +859,9 @@ async function recordMigrationHistoryEntry(
 // These idempotent migrations require top-level statements for batch commits
 // or concurrent index builds. History is recorded only after completion.
 const MIGRATIONS_WITH_TOP_LEVEL_STATEMENTS = new Set([
-  "0513_nervous_mongoose.sql",
+  "0511_eager_toad.sql",
+  "0512_groovy_lady_bullseye.sql",
+  "0513_lush_lifeguard.sql",
   "0313_private_task_access.sql",
   "0314_private_task_draft_assets.sql",
   "0332_little_night_nurse.sql",
@@ -924,8 +926,6 @@ const MIGRATIONS_WITH_TOP_LEVEL_STATEMENTS = new Set([
   "0505_nice_rawhide_kid.sql",
   "0508_normal_riptide.sql",
   "0507_special_kang.sql",
-  "0511_simple_the_hunter.sql",
-  "0512_stormy_the_hood.sql",
 ]);
 
 async function applyPendingMigrationsManually(
