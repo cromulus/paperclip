@@ -7,6 +7,7 @@
  * Env: GH_TOKEN, GH_REPO, PR_NUMBER, PR_AUTHOR, PR_BRANCH
  * Exit: 0 if all quality gates pass, 1 if any fail.
  */
+import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ghFetch } from './get-bot-token.mjs';
 import { fetchAllPullRequestFiles } from './fetch-pr-files.mjs';
@@ -82,6 +83,17 @@ async function upsertComment(token, repo, prNumber, body, existing) {
   }
 }
 
+export async function reportQualityGates({ mode, summaryPath, body, reportComment }) {
+  if (mode === 'summary') {
+    if (!summaryPath) throw new Error('GITHUB_STEP_SUMMARY is required for summary reporting');
+    appendFileSync(summaryPath, `${body}\n`);
+  } else if (mode === 'comment') {
+    await reportComment();
+  } else {
+    throw new Error(`Unknown quality report mode: ${mode}`);
+  }
+}
+
 async function main() {
   const { GH_TOKEN, GH_REPO, PR_NUMBER, PR_AUTHOR, PR_BRANCH } = process.env;
 
@@ -130,7 +142,7 @@ async function main() {
       Promise.resolve(checkLinkedIssue(prBody, prTitle)),
       Promise.resolve(checkDedupSearch(prBody, prTitle)),
       Promise.resolve(checkTestCoverage(files, prTitle)),
-      Promise.resolve(checkLockfile(files, author, branch)),
+      Promise.resolve(checkLockfile(files, author, branch, process.env.VERIFIED_LOCKFILE_WRITER)),
       checkDependencies(files, GH_TOKEN, GH_REPO, prNumber, pr.base?.ref),
       checkReleaseBootstrap(files, GH_TOKEN, GH_REPO, prNumber, pr.base?.ref),
     ]);
@@ -152,11 +164,17 @@ async function main() {
 
   const commentBody = buildComment(author, allFailures, informational);
 
-  // Post comment if there are failures/informational, or update existing comment
-  const existing = await findExistingComment(ghFetch, GH_TOKEN, GH_REPO, prNumber);
-  if (allFailures.length > 0 || informational.length > 0 || existing) {
-    await upsertComment(GH_TOKEN, GH_REPO, prNumber, commentBody, existing);
-  }
+  await reportQualityGates({
+    mode: process.env.QUALITY_REPORT_MODE ?? 'comment',
+    summaryPath: process.env.GITHUB_STEP_SUMMARY,
+    body: commentBody,
+    reportComment: async () => {
+      const existing = await findExistingComment(ghFetch, GH_TOKEN, GH_REPO, prNumber);
+      if (allFailures.length > 0 || informational.length > 0 || existing) {
+        await upsertComment(GH_TOKEN, GH_REPO, prNumber, commentBody, existing);
+      }
+    },
+  });
 
   console.log(JSON.stringify({ passed: allPassed, failures: allFailures, informational }));
   process.exit(allPassed ? 0 : 1);

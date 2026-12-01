@@ -74,7 +74,7 @@ export function findDependabotLockCommit({ lockBlob, commits, lockBlobAt }) {
  * its exact bytes, or to null.
  * @returns {{ allowed: boolean, writer: 'none' | 'dependabot' | 'refresh-bot', reason: string }}
  */
-export function classifyPullRequest({ changedPaths, author, headRepo, baseRepo, headRef, dependabotLockCommits = {} }) {
+export function classifyPullRequest({ changedPaths, author, headRepo, baseRepo, headRef, dependabotLockCommits = {}, upstreamImport = null }) {
   const changedLockfiles = LOCKFILES.filter((file) => changedPaths.includes(file));
   const proofChanged = changedPaths.some((file) => REPORT_LOCK_FILES.includes(file));
   if (changedLockfiles.length === 0 && !proofChanged) {
@@ -84,6 +84,10 @@ export function classifyPullRequest({ changedPaths, author, headRepo, baseRepo, 
   const sameRepo = Boolean(headRepo) && headRepo === baseRepo;
   if (sameRepo && author === REFRESH_PR_AUTHOR && headRef === REFRESH_BRANCH) {
     return { allowed: true, writer: 'refresh-bot', reason: 'The lockfile refresh workflow opened this pull request.' };
+  }
+
+  if (sameRepo && baseRepo === 'cromulus/paperclip' && upstreamImport?.allowed === true) {
+    return { allowed: true, writer: 'upstream-import', reason: upstreamImport.reason };
   }
 
   if (sameRepo && author === DEPENDABOT_LOGIN) {
@@ -151,6 +155,34 @@ function required(name) {
   return value;
 }
 
+// Only this fork accepts imports from the canonical upstream branch. Git author fields,
+// PR labels and branch names are not evidence. Fetch the canonical branch, require an
+// ancestor in the proposed history, then compare every controlled blob at that commit.
+export function verifyUpstreamImport({ repository, headRepo, changedPaths, headSha, git = run, api = run }) {
+  if (repository !== 'cromulus/paperclip' || headRepo !== repository) return null;
+  const changed = [...LOCKFILES, ...REPORT_LOCK_FILES].filter(file => changedPaths.includes(file));
+  if (!changed.length) return null;
+  const source = JSON.parse(api('gh', ['api', `repos/${repository}`])).source?.full_name;
+  if (source !== 'paperclipai/paperclip') return null;
+  git('git', ['fetch', '--no-tags', 'https://github.com/paperclipai/paperclip.git', 'refs/heads/master']);
+  const upstreamTip = git('git', ['rev-parse', 'FETCH_HEAD']);
+  const imported = git('git', ['merge-base', headSha, upstreamTip]);
+  if (!/^[a-f0-9]{40}$/.test(imported)) return null;
+  // Keep the reporting proof and the root lock from the same upstream snapshot.
+  const files = changed.some(file => REPORT_LOCK_FILES.includes(file))
+    ? [...new Set([...changed, LOCKFILE, ...REPORT_LOCK_FILES])]
+    : changed;
+  for (const file of files) {
+    let proposed, original;
+    try {
+      proposed = git('git', ['rev-parse', `${headSha}:${file}`]);
+      original = git('git', ['rev-parse', `${imported}:${file}`]);
+    } catch { return null; }
+    if (!/^[a-f0-9]{40}$/.test(original) || proposed !== original) return null;
+  }
+  return { allowed: true, reason: `${files.join(', ')} exactly match canonical upstream ancestor ${imported}.` };
+}
+
 function checkPullRequest() {
   const repository = required('GITHUB_REPOSITORY');
   const baseSha = required('BASE_SHA');
@@ -175,6 +207,7 @@ function checkPullRequest() {
   const result = classifyPullRequest({
     changedPaths, author, headRepo: process.env.HEAD_REPO ?? '', baseRepo: repository,
     headRef: process.env.HEAD_REF ?? '', dependabotLockCommits,
+    upstreamImport: verifyUpstreamImport({ repository, headRepo: process.env.HEAD_REPO ?? '', changedPaths, headSha }),
   });
   console.log(result.reason);
   writeOutputs({ writer: result.writer });
