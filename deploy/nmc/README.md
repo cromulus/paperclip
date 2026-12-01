@@ -132,3 +132,9 @@ Policy and review workflow changes take effect from the trusted base branch. Tes
 the policy implementation locally first, then verify the next PR against the new
 base after merging a bootstrap change. Never execute a PR's code in the privileged
 `pull_request_target` workflow.
+
+To request complete hosted qualification, add the `full-ci` label to the PR.
+This also includes suites excluded from incremental PR selection. For a complete
+local Vitest run use `pnpm verify --full`; build/typecheck, browser, Runner, and
+real backup/restore qualification remain separately visible CI jobs. A skipped
+paid or platform-specific job must not be reported as tested.

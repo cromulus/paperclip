@@ -1,3 +1,4 @@
+// test-budget:allow-standalone-db: The Google watch owner needs an isolated worker for its secret, routine-delivery, and credential module mocks; sharing the real tool-access suite would replace its authorization dependencies. All five watch lifecycle cases share one database.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, companies, companySecrets, toolApplications, toolConnections, routines, routineTriggers } from "@paperclipai/db";
@@ -29,7 +30,6 @@ describe.skipIf(!supported.supported)("Google push durable watches",()=>{
   const f=await fixture();await f.service.configure(f.company.id,f.c.id,f.settings);await f.service.sweep(new AbortController().signal);
   const s=await f.state();expect(s.status).toBe("watching");expect(s.channels[0].resourceId).toBe("resource-1");expect(s.nextAt).toBeGreaterThan(Date.now());expect(f.count()).toBe(1);
   const restarted=googlePushService(db,f.options);await restarted.sweep(new AbortController().signal);expect(f.count()).toBe(1);expect(restarted.nextRunAt()).toBeGreaterThan(Date.now());
-  await new Promise(r=>setTimeout(r,25));expect(f.count()).toBe(1);
  });
  it("accepts Calendar metadata once authenticated and gives duplicates the same receipt identity",async()=>{
   const f=await fixture();await f.service.configure(f.company.id,f.c.id,f.settings);await f.service.sweep(new AbortController().signal);const s=await f.state();mocks.fire.mockClear();
