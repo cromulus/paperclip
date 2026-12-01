@@ -270,6 +270,9 @@ test("dynamic server workers scale cleanly across 4-core and 8-core runners whil
   const fakePnpm = path.join(directory, "pnpm");
   writeFileSync(fakePnpm, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(process.argv.slice(2)));\n`);
   chmodSync(fakePnpm, 0o755);
+  const fakeCargo = path.join(directory, "cargo");
+  writeFileSync(fakeCargo, "#!/usr/bin/env node\nprocess.exit(0);\n");
+  chmodSync(fakeCargo, 0o755);
   try {
     for (const [cpuCount, expectedGeneral, expectedSerialized] of [
       ["4", 4, 3],
