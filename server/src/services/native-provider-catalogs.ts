@@ -24,6 +24,8 @@ export type NativeProviderCatalog = {
   isConnection(connection: ConnectionShape): boolean;
   isToolName(name: string): boolean;
   isToolGranted?(name: string, scopes: readonly string[]): boolean;
+  /** Shared source slugs may also expose non-native tools with their own risk policy. */
+  allowRiskFallback?: boolean;
   risk(name: string): "read" | "write" | "destructive";
   isCurrentEntry(entry: NativeCatalogEntry): boolean;
   probe(connection: ConnectionShape, headers: Record<string, string>, request: NativeRestRequest, context?: { grantedScopes?: readonly string[] }): Promise<unknown>;
@@ -33,14 +35,14 @@ export type NativeProviderCatalog = {
 export const NATIVE_PROVIDER_CATALOGS: readonly NativeProviderCatalog[] = [
   ...GOOGLE_ADDITIONAL_PROVIDERS,
   ...Object.entries(GOOGLE_NATIVE_SERVICE_PREFIXES).map(([slug, prefixes]): NativeProviderCatalog => ({
-    slug, name: `Google ${slug} API`, tools: GOOGLE_WORKSPACE_API_TOOLS.filter(tool => prefixes.some(prefix => tool.name.startsWith(prefix))),
+    slug, allowRiskFallback: true, name: `Google ${slug} API`, tools: GOOGLE_WORKSPACE_API_TOOLS.filter(tool => prefixes.some(prefix => tool.name.startsWith(prefix))),
     isConnection: connection => connection.transport === "rest_api" && connection.config?.sourceTemplateKey === slug && connection.config.connectionMethodKey === "customer-workspace-api",
     isToolName: name => prefixes.some(prefix => name.startsWith(prefix)) && isGoogleWorkspaceApiToolName(name),
     isToolGranted: isGoogleWorkspaceToolGranted, risk: googleWorkspaceApiRisk, isCurrentEntry: isCurrentGoogleWorkspaceApiCatalogEntry,
     probe: (connection, headers, request, context) => probeGoogleWorkspaceApi(connection, headers, request, context), execute: executeGoogleWorkspaceApiTool,
   })),
   {
-    slug: "google-workspace", name: "Google Workspace APIs", tools: GOOGLE_WORKSPACE_API_TOOLS,
+    slug: "google-workspace", allowRiskFallback: true, name: "Google Workspace APIs", tools: GOOGLE_WORKSPACE_API_TOOLS,
     isConnection: connection => connection.config?.sourceTemplateKey === "google-workspace" && isGoogleWorkspaceApiConnection(connection), isToolName: isGoogleWorkspaceApiToolName,
     isToolGranted: isGoogleWorkspaceToolGranted,
     risk: googleWorkspaceApiRisk, isCurrentEntry: isCurrentGoogleWorkspaceApiCatalogEntry,

@@ -45,7 +45,7 @@ const reviewedPolicies: ReviewedToolPolicy[] = [
   ...NATIVE_PROVIDER_CATALOGS.map((provider): ReviewedToolPolicy => ({
     sourceTemplateKey: provider.slug,
     quarantineNewEntries: true,
-    classifyRisk: tool => provider.isToolName(tool.name) ? provider.risk(tool.name) : null,
+    classifyRisk: tool => provider.allowRiskFallback && !provider.isToolName(tool.name) ? null : provider.risk(tool.name),
     matchesConnection: provider.isConnection,
   })),
   { sourceTemplateKey: "enterpret", quarantineNewEntries: true, classifyRisk: enterpretRisk },

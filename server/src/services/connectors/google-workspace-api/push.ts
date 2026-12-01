@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { type Db, toolConnections, routineTriggers, routines, companies } from "@paperclipai/db";
-import { z } from "zod";
+import type { z } from "zod";
+import { googlePushSetupSchema } from "./push-schema.js";
+export { googlePushSetupSchema } from "./push-schema.js";
 import { badRequest, forbidden, notFound, unauthorized } from "../../../errors.js";
 import { nativeRestRecord as record, nativeRestSender } from "../../native-rest-client.js";
 import { secretService } from "../../secrets.js";
@@ -11,14 +13,6 @@ import { DELIVERY_QUEUES, notifyDeliveryWork } from "../../delivery-work-notific
 import { verifyGoogleCalendar, verifyGooglePubSub } from "./push-auth.js";
 import { parseWebhookPublicBaseUrl } from "../../../chat-webhook-public-url.js";
 
-export const googlePushSetupSchema = z.object({
-  enabled: z.boolean().default(true), triggerId: z.string().uuid(),
-  calendarId: z.string().min(1).max(512).optional(),
-  topicName: z.string().regex(/^projects\/[a-z][a-z0-9-]{4,62}\/topics\/[A-Za-z][A-Za-z0-9._~+%-]{2,254}$/).optional(),
-  subscription: z.string().regex(/^projects\/[a-z][a-z0-9-]{4,62}\/subscriptions\/[A-Za-z][A-Za-z0-9._~+%-]{2,254}$/).optional(),
-  serviceAccountEmail: z.string().email().endsWith(".iam.gserviceaccount.com").optional(),
-  mailboxEmail: z.string().email().optional(),
-}).strict();
 type Settings = z.infer<typeof googlePushSetupSchema>;
 type Channel = { id: string; resourceId?: string; expiresAt: number };
 type State = Settings & { revision: string; status: string; nextAt?: number; expiration?: number; channels?: Channel[]; historyId?: string; grantId?: string; attempts?: number };
