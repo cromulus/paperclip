@@ -180,3 +180,9 @@ A connector PR is ready only when every applicable item is true:
 
 ### Retain Inspectable Per-Format Evidence
 *Moved to [Track E: Verify, Grade, and Retain Inspectable Evidence](./tracks/chat-channel.md#verify-grade-and-retain-inspectable-evidence).*
+
+## NMC Google native API methods
+
+See [Google native API setup](GOOGLE-NATIVE-APIS.md) for service-specific OAuth,
+API keys, authenticated push notifications, consent and live-verification limits.
+These standard API methods do not require Workspace MCP preview enrollment.

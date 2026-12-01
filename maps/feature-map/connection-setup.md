@@ -54,6 +54,8 @@ Open Apps (`/apps`), choose an app, and connect from its landing page. Select an
 available method and access, then complete setup. Existing connections open
 their details; unfinished ones offer a way to finish setup.
 
+Apps navigation intent warms gallery, applications, connections, and chat endpoints together in the selected company cache. Verify fresh prefetched data is reused after navigation. Optional Assistant Connection status waits for card intent or the Installed filter; setup and any resulting errors remain available through the existing Open action. Prefetch does not perform provider login or writes.
+
 ### `mcp-link`
 
 Use **Connect with a link** or `/apps/byo` for a generic MCP server. Paste its
@@ -291,3 +293,28 @@ admission at those boundaries. Verify a served deployment and provider settings,
 not only the catalog action count. Vercel preview requires an existing deployment;
 its provider makes the first deployment production, so an empty-project preview
 must fail before submission and explain the explicit production prerequisite.
+
+### Google Workspace standard APIs
+
+Source addition (2026-11-24): the existing Google Workspace app also offers
+`customer-workspace-api`, a native REST/OAuth method for Gmail, Calendar, Drive
+and Docs. Existing OAuth vault, refresh, installation and action-policy controls
+remain authoritative. Service selection bounds requested scopes; actual provider
+consent bounds indexed tools and dispatch. The server maps typed operations to
+fixed Google API endpoints. Agents use the existing run-scoped MCP gateway;
+they do not receive provider refresh tokens or an unrestricted HTTP tool.
+Gmail writes create drafts only. Docs edits require a revision. Existing preview
+MCP connections remain available. See the [connector playbook](../../doc/connections/CONNECTOR-PLAYBOOK.md).
+Verification: `not-run` for live Google account authorization and invocation.
+Controlled OAuth/provider fixtures establish local contracts only.
+
+Source addition (2026-11-27): service-specific standard API choices are available
+for Gmail, Calendar, Drive, Docs, Contacts, Sheets, Slides and Meet. Workspace
+Search has its own read-only grant; Routes, Places and Translate have separate
+key setup. These choices preserve independent agent permissions. The board API
+can bind a Gmail/Calendar connection to a same-company notification routine and
+returns the complete public callback URL. This notification setup currently has
+no dedicated form; provider Cloud configuration and live consent remain required.
+[Setup and boundaries](../../doc/connections/GOOGLE-NATIVE-APIS.md) describe the
+supported actions and deployment prerequisites. Controlled fixtures and builds
+are verification of local behavior, not live Google account qualification.

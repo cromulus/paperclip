@@ -117,15 +117,26 @@ describe("combined Google Workspace consent", () => {
     expect([...union].sort()).toEqual([...submitted].sort());
     expect([...profiles["workspace.all"].scopes].sort()).toEqual([...submitted].sort());
     const app = getConnectableAppDefinition("google-workspace")!;
-    expect(app.methods).toHaveLength(2);
+    expect(app.methods).toHaveLength(3);
     expect(app.methods.filter((method) => method.connectorProfile)).toHaveLength(1);
-    for (const method of app.methods) expect([...method.defaults!.scopesHint!].sort()).toEqual([...submitted].sort());
+    for (const method of app.methods.filter(method => method.transport === "mcp_remote")) expect([...method.defaults!.scopesHint!].sort()).toEqual([...submitted].sort());
     for (const profile of Object.values(GOOGLE_WORKSPACE_SERVICES)) expect(getConnectableAppDefinition(profiles[profile].appSlug)).not.toBeNull();
   });
 
   it("marks only profiles inside the submitted scopes as usable with Paperclip's Google client", () => {
     const outside = GOOGLE_WORKSPACE_CONNECTOR_PROFILE_IDS.filter((profile) => !googleWorkspaceProfileWithinSubmittedScopes(profile));
     expect(outside).toEqual(["gmail.archive", "chat.read", "chat.write", "people.read", "workspace-search.read"]);
+  });
+
+  it("offers standard Google APIs without preview enrollment", () => {
+    const app = getConnectableAppDefinition("google-workspace")!;
+    const method = app.methods.find(method => method.key === "customer-workspace-api")!;
+    expect(app.setupPrerequisite).toBeUndefined();
+    expect(method.transport).toBe("rest_api");
+    expect(method.defaults?.authorizationEndpoint).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(method.defaults?.oauthAuthorizationParams).toMatchObject({ access_type: "offline", prompt: "consent" });
+    expect(method.defaults?.scopesHint?.some(scope => /spreadsheets|presentations|gmail.send|gmail.modify/.test(scope))).toBe(false);
+    expect(method.defaults?.scopesHint).toContain(scope("documents"));
   });
 
   it("accepts a nonempty subset but not missing or unrequested permissions", () => {

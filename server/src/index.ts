@@ -46,6 +46,7 @@ import { registerSecretProposalExpiryWork } from "./services/secret-proposal-exp
 import { registerCustomImageCleanupWork } from "./services/custom-image-cleanup-work.js";
 import { registerWorkspaceRecoveryWork } from "./services/workspace-recovery-work.js";
 import { registerEnvironmentCleanupWork } from "./services/environment-cleanup-work.js";
+import { googlePushService } from "./services/connectors/google-workspace-api/push.js";
 import { loginCleanupSchedule } from "./services/login-cleanup-state.js";
 import { registerLoginCleanupWork } from "./services/login-cleanup-work.js";
 import { timeStartupRecovery } from "./startup-recovery-timing.js";
@@ -1033,6 +1034,7 @@ async function startServerWithDatabaseTeardown(
     allowedHostnames: config.allowedHostnames,
     bindHost: config.host,
     authPublicBaseUrl: config.authPublicBaseUrl,
+    webhookPublicBaseUrl: config.webhookPublicBaseUrl,
     chatWebhookPublicBaseUrl: config.chatWebhookPublicBaseUrl,
     authReady,
     companyDeletionEnabled: config.companyDeletionEnabled,
@@ -1535,6 +1537,11 @@ async function startServerWithDatabaseTeardown(
   skillPackageWork(db).start(deliveryWork);
   const runtimeAssetCleanup = runtimeAssetRetention(db).start(deliveryWork);
   server.on("close", () => { void runtimeAssetCleanup.stop(); });
+  const googlePush = googlePushService(db as any);
+  deliveryWork.register(DELIVERY_QUEUES.googlePush, {
+    retryMs: 30_000, run: signal => googlePush.sweep(signal), hasPending: async () => false,
+    nextRunAt: googlePush.nextRunAt, pausePassiveMaintenance: true,
+  });
   const caseHandoffDeliveries = caseHandoffDeliveryService(db as any, { heartbeat: environmentLeaseCleanupHeartbeat });
   deliveryWork.register(DELIVERY_QUEUES.caseHandoffs, {
     retryMs: 5_000,

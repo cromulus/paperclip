@@ -14,6 +14,12 @@ agent-owned execution environments, routine claim contention, and remote MCP
 callback routing. Upstream now supplies the chat/sidebar loading improvements.
 Runtime secrets and deployment policy values remain in Dokploy.
 
+`front-door-nginx.conf` and `webhook-nginx.conf` are deployment-side nginx
+configuration, separate from the Paperclip application image. The webhook
+ingress allowlist is limited to signed POSTs for Slack/GitHub and AgentMail
+Svix webhooks, plus the existing routine and MCP routes. Keep public webhook
+paths out of browser, OAuth callback, and general API routing.
+
 On a shared host, bound the BuildKit container to four actual CPUs with
 `docker update --cpuset-cpus 0-3 <builder-container>` (adjust to its allowed CPU
 set). A CPU quota alone leaves all host CPUs visible to pnpm, which starts too
@@ -86,3 +92,20 @@ The server requires the secret, loopback transport, configured owner subject,
 email, host, HTTPS forwarding, and `nmc_atelier` group together. This applies to
 HTTP and live WebSocket connections. Bearer authentication remains authoritative;
 missing or mismatched credentials fail closed. HTTP logs redact the secret.
+
+## December 1 Google and performance reconciliation
+
+The production branch's native Google API methods and authenticated Gmail/Calendar
+push service are retained. OAuth scope checks, installation policy, and cached
+replay reauthorization remain enforced alongside upstream's newer management guards.
+
+Upstream now supplies task-chat first-frame preloading and one-request cold
+bootstrap (2e6850e74, 189fefb99), cached Mine snapshots (87d363a5c), and bounded
+collection projections. Those paths replace the older fork-only AgentChatFastPath,
+Inbox pagination, and hierarchy batching. Keep upstream onboarding welcomes,
+private-task checks, pinned chats, and archived-agent history on those paths.
+
+The fork still adds SQL-aggregated dashboard charts, a ten-row recent-task read,
+activity-specific summary fetches, lazy dashboard transcripts, and deferred chat
+protocol cards and plugin widgets. Provider fixtures and local tests prove these
+contracts; they do not establish live Google consent or measured production latency.

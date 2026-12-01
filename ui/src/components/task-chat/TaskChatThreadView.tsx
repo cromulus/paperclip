@@ -30,7 +30,7 @@ import { TaskChatRunnerActivityGroup } from "./TaskChatRunnerActivityGroup";
 import { TaskChatActivityPhase } from "./TaskChatActivityPhase";
 import { TaskChatThinking } from "./TaskChatThinking";
 import { TaskMessageScroller, type ScrollingHistory } from "./TaskMessageScroller";
-import { TaskChatProtocolCard } from "./TaskChatProtocolCard";
+import { DeferredTaskChatProtocolCard } from "./DeferredTaskChatProtocolCard";
 import { TaskChatProtocolActivityRow } from "./TaskChatProtocolActivityRow";
 import { TaskChatPlanPreviewCard } from "./TaskChatPlanPreviewCard";
 import { compactAdjacentErrors, isRetryableFailureMarker } from "./adjacent-errors";
@@ -326,12 +326,7 @@ function renderItem(
         />
       );
     case "protocol":
-      return (
-        <TaskChatProtocolCard
-          item={item}
-          onRuntimeRequestDecision={onRuntimeRequestDecision}
-        />
-      );
+      return <DeferredTaskChatProtocolCard item={item} onRuntimeRequestDecision={onRuntimeRequestDecision} />;
     default: {
       // Exhaustiveness guard: a new item kind must add a branch above.
       const _never: never = item;

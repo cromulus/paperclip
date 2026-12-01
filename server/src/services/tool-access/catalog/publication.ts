@@ -152,6 +152,8 @@ export function createToolCatalogPublication(db: Db, { now, audit, getConnection
     const existingByName = new Map(
       existingRows.map((entry) => [entry.toolName, entry]),
     );
+    const provider = nativeProviderCatalogFor(connection);
+    const granted = provider?.isToolGranted ?? isGoogleWorkspaceToolGranted;
     const nativeProvider = Boolean(nativeProviderCatalogFor(connection) || restConnectorFor(connection));
     if (connection.config.sourceTemplateKey === "google-workspace" || connection.transport === "plugin"
       || nativeProvider || isRemoteMcpConnectorMethod(connection.config.sourceTemplateKey, connection.config.connectionMethodKey)) {
@@ -161,7 +163,7 @@ export function createToolCatalogPublication(db: Db, { now, audit, getConnection
       // still supports. Never combine scopes from different grants into authority.
       let otherWorkspaceGrants: string[][] = [];
       let selectedWorkspaceScopes: string[] = [];
-      if (connection.config.sourceTemplateKey === "google-workspace") {
+      if (connection.config.sourceTemplateKey === "google-workspace" || provider?.isToolGranted) {
         const selected = await vaultGrantForConnection(connection, actor);
         selectedWorkspaceScopes = googleWorkspaceGrantedScopes(selected);
         const grants = await db.select().from(connectionGrants).where(and(
@@ -174,8 +176,8 @@ export function createToolCatalogPublication(db: Db, { now, audit, getConnection
       // tools a successful, sufficiently authorized discovery actually removed.
       const removedStatus = nativeProvider ? "removed" : "disabled";
       const removedIds = existingRows.filter((entry) => !discoveredNames.has(entry.toolName) && entry.status !== removedStatus
-        && !(otherWorkspaceGrants.some((scopes) => isGoogleWorkspaceToolGranted(entry.toolName, scopes))
-          && !isGoogleWorkspaceToolGranted(entry.toolName, selectedWorkspaceScopes)
+        && !(otherWorkspaceGrants.some((scopes) => granted(entry.toolName, scopes))
+          && !granted(entry.toolName, selectedWorkspaceScopes)
           && !unavailableServices.includes(googleWorkspaceToolTarget(entry.toolName)?.service ?? ""))).map((entry) => entry.id);
       if (removedIds.length) await publish(tx => tx.update(toolCatalogEntries)
         .set({ status: removedStatus, quarantineReason: nativeProvider ? "provider_tool_removed" : "mcp_tool_removed", updatedAt: refreshedAt })

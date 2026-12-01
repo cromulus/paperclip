@@ -3004,6 +3004,103 @@ describeEmbeddedPostgres("tool access service", () => {
     })).rejects.toMatchObject({ status: 400 });
   });
 
+  it("saves a native Routes API draft without inventing a key or making a provider request",async()=>{
+    const company=await createCompany(db),service=createTestToolAccessService(db);
+    const provider=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>{throw Error("Draft setup must not contact Google")});
+    const connected=await service.connectGalleryApp(company.id,{galleryKey:"google-routes",connectionMethodKey:"native-api",grantKind:"organization",saveDraft:true});
+    expect(connected.connection.status).toBe("draft");expect(connected.connection.enabled).toBe(false);expect(connected.catalog).toEqual([]);expect(connected.connection.credentialSecretRefs).toEqual([]);expect(provider).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {slug:"google-calendar", method:"customer-workspace-api", scopes:["calendar.calendarlist.readonly","calendar.events"], prefix:"calendar__"},
+    {slug:"google-people", method:"native-api", scopes:["contacts.readonly"], prefix:"people__"},
+    {slug:"google-sheets", method:"native-api", scopes:["spreadsheets"], prefix:"sheets__"},
+    {slug:"google-slides", method:"native-api", scopes:["presentations"], prefix:"slides__"},
+    {slug:"google-meet", method:"native-api", scopes:["meetings.space.readonly"], prefix:"meet__"},
+    {slug:"google-workspace-search", method:"native-api", scopes:["drive.readonly"], prefix:"workspace__"},
+  ])("keeps $slug OAuth, discovery and agent access inside its separate native service", async ({slug,method,scopes,prefix}) => {
+    const company=await createCompany(db),userId=`native-google-${randomUUID()}`;
+    await grantBoardUser(db,company.id,userId,[],"owner");
+    const actor={actorType:"user" as const,actorId:userId},service=createTestToolAccessService(db);
+    const connected=await service.connectGalleryApp(company.id,{galleryKey:slug,connectionMethodKey:method,grantKind:"organization",oauthClient:{clientId:"fixture-client",clientSecret:"fixture-secret"}},actor);
+    // Saving the client-registration reference uses the normal PATCH lifecycle;
+    // API-backed Sheets must never enter the old local robot's link allowlist.
+    const saved=await service.updateConnection(connected.connectionId,{name:`${slug} API registration`});
+    expect(saved.config?.connectionMethodKey).toBe(method);
+    const allowedAgent=await createAgent(db,company.id);
+    await db.insert(toolConnectionInstalls).values({companyId:company.id,connectionId:connected.connectionId,targetType:"agent",targetId:allowedAgent.id});
+    const redirectUri="https://paperclip.example/api/tools/oauth/callback",started=await service.startOAuth(company.id,connected.connectionId,{redirectUri,actor});
+    const authorization=new URL(started.authorizationUrl),requested=authorization.searchParams.get("scope")!.split(" ");
+    if(slug!=="google-workspace-search")expect(requested.every(scope=>!scope.includes("gmail"))).toBe(true);
+    const provider=vi.spyOn(globalThis,"fetch").mockImplementation(async url=>{
+      if(String(url)==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fixture-google-access",refresh_token:"fixture-google-refresh",expires_in:3600,token_type:"Bearer",scope:scopes.map(s=>`https://www.googleapis.com/auth/${s}`).join(" ")});
+      expect(String(url)).toContain("/calendar/v3/users/me/calendarList");return Response.json({items:[]});
+    });
+    const completed=await service.completeOAuthCallback({state:authorization.searchParams.get("state")!,code:"fixture-code",redirectUri,actor});
+    const installs=await db.select().from(toolConnectionInstalls).where(eq(toolConnectionInstalls.connectionId,connected.connectionId));
+    expect(installs.map(i=>[i.targetType,i.targetId])).toEqual([["agent",allowedAgent.id]]);
+    expect(completed.connection.status).toBe("active");expect(completed.catalog.length).toBeGreaterThan(0);expect(completed.catalog.every(entry=>entry.toolName.startsWith(prefix))).toBe(true);
+    expect(provider.mock.calls.some(([url])=>String(url).includes("gmail.googleapis.com"))).toBe(false);
+  });
+
+  it("connects standard Google APIs with offline OAuth and publishes only actual consent without MCP discovery", async () => {
+    const company = await createCompany(db);
+    const userId = `workspace-api-${randomUUID()}`;
+    await grantBoardUser(db, company.id, userId, [], "owner");
+    const actor = { actorType: "user" as const, actorId: userId };
+    const service = createTestToolAccessService(db);
+    const connected = await service.connectGalleryApp(company.id, {
+      galleryKey: "google-workspace", connectionMethodKey: "customer-workspace-api", grantKind: "user",
+      oauthClient: { clientId: "fixture-api-client", clientSecret: "fixture-api-secret" },
+    }, actor);
+    expect(connected.connection.transport).toBe("rest_api");
+    const redirectUri = "https://paperclip.example.test/api/tools/oauth/callback";
+    const started = await service.startOAuth(company.id, connected.connectionId, {
+      redirectUri, actor, workspaceServices: { drive: "read" },
+    });
+    const authorization = new URL(started.authorizationUrl);
+    expect(authorization.origin).toBe("https://accounts.google.com");
+    expect(authorization.searchParams.get("access_type")).toBe("offline");
+    expect(authorization.searchParams.get("scope")?.split(" ")).toEqual([
+      "https://www.googleapis.com/auth/documents.readonly", "https://www.googleapis.com/auth/drive.readonly",
+    ]);
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      // Docs-only consent has no harmless document-free read endpoint. Its
+      // API availability remains unverified until a permitted document read.
+      if (String(url) === "https://docs.googleapis.com/v1/documents/fixture-doc?includeTabsContent=true") {
+        return Response.json({ documentId: "fixture-doc", title: "Synthetic document", revisionId: "revision-1" });
+      }
+      expect(String(url)).toBe("https://oauth2.googleapis.com/token");
+      return Response.json({ access_token: "fixture-api-access", refresh_token: "fixture-api-refresh",
+        expires_in: 3600, token_type: "Bearer", scope: "https://www.googleapis.com/auth/documents.readonly" });
+    });
+    const completed = await service.completeOAuthCallback({
+      state: authorization.searchParams.get("state")!, code: "fixture-code", redirectUri, actor,
+    });
+    expect(completed.connection.status).toBe("active");
+    expect(completed.catalog.map(entry => entry.toolName)).toEqual(["docs__read_doc"]);
+    expect(provider).toHaveBeenCalledTimes(1);
+    const grants = await db.select().from(connectionGrants).where(eq(connectionGrants.connectionId, connected.connectionId));
+    const grant = grants.find(grant => grant.subjectUserId === userId)!;
+    expect(grant.providerTenant?.oauth?.scopes).toEqual(["https://www.googleapis.com/auth/documents.readonly"]);
+    expect(JSON.stringify(completed)).not.toContain("fixture-api-refresh");
+    const agent = await createAgent(db, company.id);
+    await service.finishGalleryAppConnection(company.id, connected.connectionId, {
+      enabledCatalogEntryIds: completed.catalog.map(entry => entry.id), askFirstCatalogEntryIds: [], access: { agentIds: [agent.id] },
+    }, actor);
+    const [run] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id,
+      responsibleUserId: userId, invocationSource: "on_demand", status: "running", contextSnapshot: {} }).returning();
+    const gateway = createToolGatewayService(db, { toolActionSigningSecret: "test-secret", oauthGrantRefresher: service.refreshOAuthGrantCredentials });
+    const session = await gateway.createSession({ companyId: company.id, agentId: agent.id, runId: run.id });
+    const tools = await gateway.listToolsForSession(session.token);
+    const docs = tools.find(tool => tool.upstreamToolName === "docs__read_doc")!;
+    expect(docs).toBeDefined();
+    expect(tools.some(tool => tool.upstreamToolName === "docs__update_doc")).toBe(false);
+    await expect(gateway.executeTool({ sessionToken: session.token, tool: docs.name, parameters: { documentId: "fixture-doc" } }))
+      .resolves.toMatchObject({ status: "completed" });
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["with", ["calendar.calendarlist.readonly", "calendar.events", "calendar.events.freebusy"]],
     ["without", ["calendar.calendarlist.readonly", "calendar.events"]],
@@ -6018,6 +6115,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       nonPilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "customer-read-oauth",
       "customer-draft-oauth",
       "customer-archive-oauth",
@@ -6039,6 +6137,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       pilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "paperclip-read",
       "customer-read-oauth",
       "customer-draft-oauth",
@@ -6066,6 +6165,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       archivePilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "customer-read-oauth",
       "customer-draft-oauth",
       "customer-archive-oauth",
@@ -9204,6 +9304,16 @@ describeEmbeddedPostgres("tool access service", () => {
       const doc = (await fixture.gateway.listToolsForSession(fixture.session.token)).find((tool) => tool.upstreamToolName === "docs__read_doc")!;
       expect(doc).toBeTruthy();
       await expect(fixture.gateway.executeTool({ sessionToken: fixture.session.token, tool: doc.name, parameters: {} })).resolves.toMatchObject({ status: "completed" });
+      expect(fixture.calls).toEqual(["read_doc"]);
+    });
+
+    it("blocks cached Google reads immediately when the agent role loses connection access",async()=>{
+      const fixture=await connectWorkspace("customer");
+      const tool=(await fixture.gateway.listToolsForSession(fixture.session.token)).find(t=>t.upstreamToolName==="docs__read_doc")!;
+      const input={sessionToken:fixture.session.token,tool:tool.name,parameters:{},idempotencyKey:"google-role-cache-test"};
+      await expect(fixture.gateway.executeTool(input)).resolves.toMatchObject({status:"completed"});
+      await db.insert(toolPolicies).values({companyId:fixture.company.id,name:"Google role removed",policyType:"block",priority:0,enabled:true,selectors:{connectionId:fixture.connected.connectionId,agentIds:[fixture.agent.id]}});
+      await expect(fixture.gateway.executeTool(input)).rejects.toMatchObject({status:403});
       expect(fixture.calls).toEqual(["read_doc"]);
     });
 

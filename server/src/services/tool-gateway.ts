@@ -318,6 +318,8 @@ import { extendApprovedExecutionWaitDeadline } from "./approved-execution-wait.j
 const DEFAULT_SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_SESSION_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
+// Leave headroom beneath the native Codex MCP client's 60s call deadline.
+const DEFAULT_REMOTE_MCP_TOOL_TIMEOUT_MS = 45_000;
 
 export function resolveCredentialGrantKind(
   policy: "shared" | "per_user" | "per_user_with_fallback" | "per_agent",
@@ -1104,9 +1106,11 @@ function sessionOpenerFromInvocation(invocation: { policyExplanation?: Record<st
 }
 
 function timeoutMs(value: number | undefined, tool?: ToolGatewayDescriptor) {
-  if (!Number.isFinite(value)) return tool?.providerType === "paperclip_github_chat"
-    ? GITHUB_BOT_TOOL_TIMEOUT_MS
-    : DEFAULT_TOOL_TIMEOUT_MS;
+  if (!Number.isFinite(value)) {
+    if (tool?.providerType === "paperclip_github_chat") return GITHUB_BOT_TOOL_TIMEOUT_MS;
+    if (tool?.providerType === "mcp_remote_http") return DEFAULT_REMOTE_MCP_TOOL_TIMEOUT_MS;
+    return DEFAULT_TOOL_TIMEOUT_MS;
+  }
   return Math.max(
     1,
     Math.min(60_000, Math.floor(value ?? DEFAULT_TOOL_TIMEOUT_MS)),
@@ -3802,12 +3806,12 @@ export function createToolGatewayService(
       const connections = await db.select().from(toolConnections).where(and(
         eq(toolConnections.companyId, session.companyId), inArray(toolConnections.id, connectionIds),
       ));
-      for (const connection of connections.filter((item) => item.config.sourceTemplateKey === "google-workspace")) {
+      for (const connection of connections.filter((item) => item.config.sourceTemplateKey === "google-workspace" || nativeProviderCatalogFor(item)?.isToolGranted)) {
         let scopes: string[] = [];
         try { scopes = googleWorkspaceGrantedScopes(await resolveConnectionGrant(session, connection, false)); }
         catch { /* Missing identity or consent never contributes tools. */ }
         connectedTools = connectedTools.filter((tool) => tool.connectionId !== connection.id
-          || isGoogleWorkspaceToolGranted(tool.upstreamToolName ?? "", scopes));
+          || (nativeProviderCatalogFor(connection)?.isToolGranted ?? isGoogleWorkspaceToolGranted)(tool.upstreamToolName ?? "", scopes));
       }
     }
     return [
@@ -5806,11 +5810,21 @@ export function createToolGatewayService(
     session: ToolGatewaySession,
     tool: ToolGatewayDescriptor,
     parameters: unknown,
+    enforceConsent = false,
   ): Promise<{ parameters: unknown; remote: GovernedRemoteToolContext | null }> {
     if (tool.providerType !== "mcp_remote_http" && tool.providerType !== "provider_rest") {
       return { parameters, remote: null };
     }
     const { connection, entry, sourceTemplateKey } = await resolveConnectedRemoteTool(session, tool);
+    // Recheck consent before cache/replay lookup, using the connection already
+    // loaded for argument governance. A revoked scope cannot replay old data.
+    const scopeGuard = nativeProviderCatalogFor(connection)?.isToolGranted
+      ?? (connection.config.sourceTemplateKey === "google-workspace" ? isGoogleWorkspaceToolGranted : undefined);
+    if (enforceConsent && scopeGuard && !scopeGuard(entry.toolName, googleWorkspaceGrantedScopes(await resolveConnectionGrant(session, connection, false)))) {
+      await writeAudit({session,companyId:session.companyId,agentId:session.agentId,runId:session.runId,issueId:session.issueId,
+        action:"tool_gateway.call_denied",details:{connectionId:connection.id,toolName:entry.toolName,reasonCode:"oauth_insufficient_scope"}});
+      throw new ToolGatewayHttpError(403, "This Google action is not covered by the current permission grant.", "oauth_insufficient_scope");
+    }
     const projected = projectedConnectionToolArguments(connection, parameters, entry.toolName, entry.inputSchema ?? {});
     if (!githubDefaultOwnerApplies(connection, entry.toolName, entry.inputSchema, projected)) {
       return { parameters: projected, remote: { connection, entry, sourceTemplateKey } };
@@ -5828,8 +5842,9 @@ export function createToolGatewayService(
     session: ToolGatewaySession,
     tool: ToolGatewayDescriptor,
     parameters: unknown,
+    enforceConsent = false,
   ): Promise<unknown> {
-    return (await resolveGovernedToolCall(session, tool, parameters)).parameters;
+    return (await resolveGovernedToolCall(session, tool, parameters, enforceConsent)).parameters;
   }
 
   async function checkManagedGitHubWriteReachability(
@@ -8402,11 +8417,17 @@ export function createToolGatewayService(
       const budgetMs = Math.min(ms, 30_000);
       const deadlineAt = Date.now() + budgetMs;
       const signal = AbortSignal.timeout(budgetMs);
+      const headers = await resolveCredentialHeaders(session, connection, grant);
+      // Refresh may narrow consent. Dispatch with the current acting identity's
+      // persisted grant rather than the pre-refresh snapshot.
+      const nativeGrant = nativeProvider.isToolGranted
+        ? await resolveConnectionGrant(session, connection, false) : grant;
       const data = await nativeProvider.execute({ binding: session, connection,
-        headers: await resolveCredentialHeaders(session, connection, grant),
+        headers,
         request: (url, init) => options.remoteHttpRequest ? options.remoteHttpRequest(url, init)
           : guardedRemoteHttpFetch(url, init, remoteHttpFetchOptions()),
-        toolName: entry.toolName, parameters, signal, deadlineAt });
+        toolName: entry.toolName, parameters, signal, deadlineAt,
+        grantedScopes: nativeProvider.isToolGranted ? googleWorkspaceGrantedScopes(nativeGrant) : undefined });
       return { result: { content: JSON.stringify(data), data: { structuredContent: data, transport: "rest_api" } } };
     }
     if (isBrowserUseConnection(connection)) {
@@ -13609,6 +13630,7 @@ export function createToolGatewayService(
           session,
           tool,
           requestedParameters,
+          true,
         );
         requestedParameters = governed.parameters;
         governedRemote = governed.remote;
@@ -13647,6 +13669,14 @@ export function createToolGatewayService(
           parameters: requestedParameters,
         });
         if (replay?.matched) {
+          if (tool.connectionId) {
+            const replayAccessInput = policyInputForTool({session,tool,parameters:effectiveParameters,consumeRateLimit:false});
+            const currentAccess = await policyService.decide(replayAccessInput);
+            if (!currentAccess.allowed && currentAccess.decision !== "require_approval") {
+              await policyService.writeAudit(replayAccessInput,currentAccess);
+              throw new ToolGatewayHttpError(policyErrorStatus(currentAccess),currentAccess.explanation,currentAccess.reasonCode);
+            }
+          }
           let replayResult: unknown = replay.result;
           if (tool.providerType === "paperclip_github_chat" && ["comment", "update_comment", "submit_review"].includes(tool.upstreamToolName ?? "")) {
             const access = await policyService.decide(policyInputForTool({ session, tool, parameters: effectiveParameters, consumeRateLimit: false }));
@@ -14149,6 +14179,7 @@ export function createToolGatewayService(
           }
         }
         if (recorded.replayed && !retryingSlackRateLimit && !retryingGitHubPublication && !retryingMcpTask) {
+          if (!accessDecision.allowed && accessDecision.decision !== "require_approval") throw new ToolGatewayHttpError(policyErrorStatus(accessDecision), accessDecision.explanation, accessDecision.reasonCode);
           if (gitHubPublicationReplay && !gitHubReplayPolicyAllowed)
             throw new ToolGatewayHttpError(policyErrorStatus(accessDecision), accessDecision.explanation, accessDecision.reasonCode);
           await writeAudit({

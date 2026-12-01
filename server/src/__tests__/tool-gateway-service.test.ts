@@ -93,6 +93,149 @@ describeToolGatewayEmbeddedPostgres("tool gateway service", () => {
   beforeAll(() => { db = h.db; });
   const clearFixtures = () => h.clearFixtures();
 
+  it("allows remote MCP calls more than ten seconds by default and honors explicit short budgets", async () => {
+    const { company, agent, run } = await createRunFixture(db);
+    const { connection } = await createRemoteMcpToolFixture(db, company.id);
+    await db.insert(toolPolicies).values(readPolicyRow(company, "Allow read tools"));
+
+    let callCount = 0;
+    const gateway = createTestToolGatewayService(db, {
+      remoteHttpRequest: async (_url, init) => {
+        const request = JSON.parse(String(init.body));
+        if (request.method !== "tools/call") {
+          return Response.json({ jsonrpc: "2.0", id: request.id, result: {} });
+        }
+        callCount += 1;
+        const delayMs = callCount === 1 ? 10_100 : 1_000;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, delayMs);
+          const signal = init.signal;
+          if (!signal) return;
+          if (signal.aborted) {
+            clearTimeout(timer);
+            reject(new DOMException("The operation was aborted", "AbortError"));
+            return;
+          }
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("The operation was aborted", "AbortError"));
+          }, { once: true });
+        });
+        return Response.json({ jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "ready" }] } });
+      },
+    });
+    const session = await gateway.createSession(runSessionInput(company, agent, run));
+    const tool = (await gateway.listToolsForSession(session.token)).find((entry) => entry.connectionId === connection.id)!;
+
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: tool.name,
+      parameters: {},
+    })).resolves.toMatchObject({ status: "completed" });
+
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: tool.name,
+      parameters: {},
+      timeoutMs: 20,
+    })).rejects.toMatchObject({ reasonCode: "tool_timeout" });
+
+    expect(callCount).toBe(2);
+    const invocations = await db.select().from(toolInvocations).where(eq(toolInvocations.connectionId, connection.id));
+    expect(invocations.map((invocation) => invocation.status).sort()).toEqual(["succeeded", "timed_out"].sort());
+  }, 30_000);
+
+  it("gates write tools with an action request and executes only stored reviewed arguments once", async () => {
+    const { company, agent, run } = await createRunFixture(db);
+    await db.insert(toolPolicies).values(reviewNotePolicyRow(company));
+    const gateway = createTestToolGatewayService(db);
+    const session = await gateway.createSession(runSessionInput(company, agent, run));
+
+    const notified = vi.fn();
+    const unsubscribe = subscribeDeliveryWork(db, DELIVERY_QUEUES.toolAction, notified);
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: "mcp-remote-fixture:update_note",
+      parameters: { noteId: "n1", body: "short" },
+    })).rejects.toMatchObject({
+      reasonCode: "approval_required",
+      details: { instructions: expect.stringContaining("A human approval card was posted on task") },
+    });
+
+    unsubscribe();
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: "mcp-remote-fixture:update_note",
+      parameters: { noteId: "n1", body: "short" },
+    })).rejects.toMatchObject({ reasonCode: "approval_required" });
+    expect(await db.select().from(toolActionRequests)).toHaveLength(1);
+
+    const [actionRequest] = await db.select().from(toolActionRequests);
+    expect(actionRequest).toMatchObject({
+      status: "pending",
+      issueId: session.issueId,
+      approvalId: null,
+    });
+    expect(actionRequest.signedArguments).toEqual(expect.any(String));
+
+    // PAP-10896: the prosumer card preview must be plain language — no tool/risk vocab,
+    // no "Arguments reviewed for execution:" header, and no raw JSON code block.
+    const preview = actionRequest.previewMarkdown ?? "";
+    expect(preview).not.toMatch(/Tool:/);
+    expect(preview).not.toMatch(/Risk:/);
+    expect(preview).not.toMatch(/Arguments reviewed for execution:/);
+    expect(preview).not.toMatch(/```/);
+    expect(preview).toContain("Remote fixture update note");
+    expect(preview).not.toContain("checking with you first");
+    expect(preview).not.toContain("\n\n");
+    // The humanized field label is surfaced (body → "Body"), the raw key is not.
+    expect(preview).toContain("**Body:** short");
+
+    const [interaction] = await db.select().from(issueThreadInteractions);
+    expect(interaction).toMatchObject({
+      kind: "request_confirmation",
+      status: "pending",
+      issueId: session.issueId,
+    });
+    // The board-only formal-approval interaction may keep the technical block.
+    const interactionDetails =
+      (interaction.payload as { detailsMarkdown?: string } | null)?.detailsMarkdown ?? "";
+    expect(interactionDetails).toMatch(/Tool: `mcp-remote-fixture:update_note`/);
+    expect(interactionDetails).toMatch(/Risk: `write`/);
+    const [invocation] = await db.select().from(toolInvocations);
+    expect(invocation).toMatchObject({
+      status: "awaiting_approval",
+      approvalState: "pending",
+      toolName: "mcp-remote-fixture:update_note",
+      resultSummary: null,
+    });
+
+    await db.update(issueThreadInteractions).set({
+      status: "accepted",
+      resolvedByUserId: "board-user",
+      resolvedAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(issueThreadInteractions.id, interaction.id));
+
+    const result = await gateway.executeTool({
+      sessionToken: session.token,
+      tool: "mcp-remote-fixture:update_note",
+      approvedActionRequestId: actionRequest.id,
+      parameters: { noteId: "n1", body: "this tampered body must not execute" },
+    });
+    expect(result.status).toBe("completed");
+    expect((result.result as { data?: { bodyLength?: number } }).data?.bodyLength).toBe("short".length);
+
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: "mcp-remote-fixture:update_note",
+      approvedActionRequestId: actionRequest.id,
+      parameters: { noteId: "n1", body: "short" },
+    })).rejects.toMatchObject({ reasonCode: "action_not_approved" });
+  });
+
   describe("pending review expiry worker", () => {
     let coordinator: ReturnType<typeof createDeliveryWorkCoordinator> | undefined;
     let gateway: ReturnType<typeof createToolGatewayService>;

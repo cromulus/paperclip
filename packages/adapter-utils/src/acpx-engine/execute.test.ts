@@ -460,6 +460,13 @@ describe("Paperclip MCP callback routing", () => {
     expect(routePaperclipMcpServersThroughCallbackBridge(servers, null)).toEqual(servers);
   });
 
+  it("preserves controller-local MCP endpoints for a local execution target", () => {
+    const servers: NonNullable<AcpRuntimeOptions["mcpServers"]> = [
+      { type: "http", name: "Paperclip runtime", url: "http://127.0.0.1:3100/mcp/runtime-tools", headers: [{ name: "Authorization", value: "Bearer host-token" }] },
+    ];
+    expect(routePaperclipMcpServersThroughCallbackBridge(servers, null, false)).toBe(servers);
+  });
+
   it("fails closed instead of sending a controller credential to a remote target without a bridge", () => {
     const servers: NonNullable<AcpRuntimeOptions["mcpServers"]> = [
       { type: "http", name: "Paperclip runtime", url: "http://127.0.0.1:3100/mcp/runtime-tools", headers: [{ name: "Authorization", value: "Bearer host-token" }] },
@@ -3283,6 +3290,20 @@ describe("shared ACPX engine runtime behavior", () => {
     const third = await runExecutor(config, { runtime: { sessionParams: sessionCodec.deserialize(second.result.sessionParams) }, context: { refreshTools: true } });
     expect(third.sessionInputs[0]?.resumeSessionId).toBe("backend-session");
     expect(third.runtimeOptions[0]?.mcpServers).toEqual([]);
+  });
+
+  it("starts a local ACP turn with controller-local runtime MCP tools and no remote bridge", async () => {
+    const root = await makeTempRoot();
+    const server = { name: "paperclip-runtime", url: "http://127.0.0.1:3100/mcp/runtime-tools", connectionId: "runtime", token: "local-run-token" };
+    const result = await runExecutor({
+      agent: "codex", agentCommand: "node ./fake-acp.js", cwd: root, stateDir: path.join(root, "state"),
+      paperclipRuntimeSkills: [], paperclipSkillSync: { desiredSkills: [] },
+    }, { runtimeMcp: { getServers: () => [server] } });
+    expect(result.turnInputs).toHaveLength(1);
+    expect(result.runtimeOptions[0]?.mcpServers).toEqual([{
+      type: "http", name: server.name, url: server.url,
+      headers: [{ name: "Authorization", value: "Bearer local-run-token" }],
+    }]);
   });
 
   it("bounds Claude MCP tool calls only when runtime MCP servers are attached", async () => {

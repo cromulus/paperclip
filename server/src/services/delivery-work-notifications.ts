@@ -60,6 +60,7 @@ export const DELIVERY_QUEUES = {
   directoryCleanup: "directory-cleanup",
   instructionCommit: "instruction-commit",
   scheduledRetryCancellation: "scheduled-retry-cancellation",
+  googlePush: "google-push-watches",
   executionFinalization: "execution-finalization",
   workspaceRecovery: "workspace-recovery",
   providerLimitResume: "provider-limit-resume",
