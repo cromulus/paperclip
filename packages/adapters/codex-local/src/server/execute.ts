@@ -852,7 +852,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       ...runtimeMcpServers,
       ...managedContextGateways.map((gateway) => ({
         name: gateway.name,
-        url: gateway.endpointPath,
+        // Run preparation supplies controller-relative gateway paths. Resolve
+        // them before capturing host authorization for the callback bridge.
+        url: new URL(gateway.endpointPath, paperclipBaseEnv.PAPERCLIP_API_URL).toString(),
         token: gateway.bearerToken,
         connectionId: `managed-context:${gateway.name}`,
       })),
