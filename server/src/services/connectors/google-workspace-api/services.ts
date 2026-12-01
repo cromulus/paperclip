@@ -173,7 +173,7 @@ async function searchWorkspace(input: Parameters<typeof executeGoogleService>[0]
 
 export const GOOGLE_ADDITIONAL_PROVIDERS = GOOGLE_SERVICE_SLUGS.map(slug => {
   const catalog = CATALOGS[slug], oauth = !API_KEY_SERVICES.has(slug);
-  return { slug, name: slug, tools: catalog.tools,
+  return { slug, name: slug, tools: catalog.tools, allowRiskFallback: oauth,
     isConnection: (c: { transport: string; config?: Record<string, unknown> }) => c.transport === "rest_api" && c.config?.sourceTemplateKey === slug && c.config.connectionMethodKey === "native-api",
     isToolName: catalog.isToolName, risk: catalog.risk, isCurrentEntry: catalog.isCurrentEntry,
     ...(oauth ? { isToolGranted: (name: string, scopes: readonly string[]) => googleServiceToolGranted(slug, name, scopes) } : {}),

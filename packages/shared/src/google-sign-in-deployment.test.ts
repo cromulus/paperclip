@@ -21,7 +21,7 @@ describe("Paperclip's Google sign-in by deployment", () => {
       expect(selfHosted.methods.every((method) => !method.oauthStrategy), app.slug).toBe(true);
     }
     expect(appDefinitionForDeployment(getConnectableAppDefinition("google-workspace")!, { cloudHosted: false }).methods
-      .map((method) => method.key)).toEqual(["customer-workspace-oauth"]);
+      .map((method) => method.key)).toEqual(["customer-workspace-api", "customer-workspace-oauth"]);
   });
 
   it("leaves every app unchanged on Paperclip Cloud", () => {

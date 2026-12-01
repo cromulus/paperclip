@@ -1,6 +1,5 @@
 import { GOOGLE_ADDITIONAL_PROVIDERS } from "./connectors/google-workspace-api/services.js";
-import { isGoogleWorkspaceToolGranted } from "@paperclipai/shared";
-import { GOOGLE_NATIVE_SERVICE_PREFIXES, GOOGLE_WORKSPACE_API_TOOLS, googleWorkspaceApiRisk, isCurrentGoogleWorkspaceApiCatalogEntry, isGoogleWorkspaceApiToolName, isGoogleWorkspaceApiConnection, executeGoogleWorkspaceApiTool, probeGoogleWorkspaceApi } from "./connectors/google-workspace-api/client.js";
+import { GOOGLE_NATIVE_SERVICE_PREFIXES, GOOGLE_WORKSPACE_API_TOOLS, isGoogleWorkspaceApiToolGranted, googleWorkspaceApiRisk, isCurrentGoogleWorkspaceApiCatalogEntry, isGoogleWorkspaceApiToolName, isGoogleWorkspaceApiConnection, executeGoogleWorkspaceApiTool, probeGoogleWorkspaceApi } from "./connectors/google-workspace-api/client.js";
 import { DAYTONA_TOOLS, daytonaClient, daytonaRisk, executeDaytonaTool, isCurrentDaytonaCatalogEntry, isDaytonaConnection, isDaytonaToolName } from "./daytona.js";
 import type { NativeCatalogEntry, NativeRestRequest } from "./native-rest-client.js";
 import { ONEPASSWORD_TOOLS, isOnePasswordConnection, isOnePasswordToolName, onePasswordRisk, isCurrentOnePasswordEntry } from "./connectors/onepassword/catalog.js";
@@ -38,13 +37,13 @@ export const NATIVE_PROVIDER_CATALOGS: readonly NativeProviderCatalog[] = [
     slug, allowRiskFallback: true, name: `Google ${slug} API`, tools: GOOGLE_WORKSPACE_API_TOOLS.filter(tool => prefixes.some(prefix => tool.name.startsWith(prefix))),
     isConnection: connection => connection.transport === "rest_api" && connection.config?.sourceTemplateKey === slug && connection.config.connectionMethodKey === "customer-workspace-api",
     isToolName: name => prefixes.some(prefix => name.startsWith(prefix)) && isGoogleWorkspaceApiToolName(name),
-    isToolGranted: isGoogleWorkspaceToolGranted, risk: googleWorkspaceApiRisk, isCurrentEntry: isCurrentGoogleWorkspaceApiCatalogEntry,
+    isToolGranted: isGoogleWorkspaceApiToolGranted, risk: googleWorkspaceApiRisk, isCurrentEntry: isCurrentGoogleWorkspaceApiCatalogEntry,
     probe: (connection, headers, request, context) => probeGoogleWorkspaceApi(connection, headers, request, context), execute: executeGoogleWorkspaceApiTool,
   })),
   {
     slug: "google-workspace", allowRiskFallback: true, name: "Google Workspace APIs", tools: GOOGLE_WORKSPACE_API_TOOLS,
     isConnection: connection => connection.config?.sourceTemplateKey === "google-workspace" && isGoogleWorkspaceApiConnection(connection), isToolName: isGoogleWorkspaceApiToolName,
-    isToolGranted: isGoogleWorkspaceToolGranted,
+    isToolGranted: isGoogleWorkspaceApiToolGranted,
     risk: googleWorkspaceApiRisk, isCurrentEntry: isCurrentGoogleWorkspaceApiCatalogEntry,
     probe: (connection, headers, request, context) => probeGoogleWorkspaceApi(connection, headers, request, context),
     execute: executeGoogleWorkspaceApiTool,

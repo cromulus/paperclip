@@ -36,7 +36,7 @@
         "label": "Read and write",
         "description": "Separate API credential and agent permissions."
       },
-      "whenToUse": "Use the standard Google API without MCP preview enrollment.",
+      "whenToUse": "Connect directly using your own Google Cloud project.",
       "defaults": {
         "serverUrl": "https://sheets.googleapis.com",
         "authorizationEndpoint": "https://accounts.google.com/o/oauth2/v2/auth",

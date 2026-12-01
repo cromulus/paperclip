@@ -133,6 +133,12 @@ const contract = nativeCatalog([...OPERATIONS]);
 export const GOOGLE_WORKSPACE_API_TOOLS = contract.tools;
 export const isGoogleWorkspaceApiToolName = contract.isToolName;
 export const googleWorkspaceApiRisk = contract.risk;
+// Gmail history is a native push-sync tool, not part of Google's reviewed MCP catalog.
+export function isGoogleWorkspaceApiToolGranted(name: string, scopes: readonly string[]): boolean {
+  return name === "gmail__list_history"
+    ? scopes.includes("https://www.googleapis.com/auth/gmail.readonly")
+    : isGoogleWorkspaceToolGranted(name, scopes);
+}
 export const isCurrentGoogleWorkspaceApiCatalogEntry = (entry: NativeCatalogEntry) => contract.isCurrentEntry(entry);
 type Operation = typeof OPERATIONS[number];
 const byName = new Map<string, Operation>(OPERATIONS.map((item) => [item.name, item]));
@@ -219,10 +225,10 @@ export function googleWorkspaceApiClient(headers: Record<string, string>, reques
 
   async function execute(toolName: string, input: Record<string, unknown>): Promise<unknown> {
     const operation = byName.get(toolName);
-    const target = googleWorkspaceToolTarget(toolName);
+    const target = toolName === "gmail__list_history" ? { service: "gmail" } : googleWorkspaceToolTarget(toolName);
     if (!operation || !target) throw failure(404, "google_workspace_tool_not_found", "Google Workspace action not found.");
     if (!contract.validate(operation.name, input)) throw failure(422, "google_workspace_arguments_invalid", "Invalid Google Workspace action arguments.");
-    if (!isGoogleWorkspaceToolGranted(toolName, grantedScopes)) {
+    if (!isGoogleWorkspaceApiToolGranted(toolName, grantedScopes)) {
       throw failure(403, "google_workspace_scope_denied", "This Google Workspace action is not covered by the connected account’s granted scopes.");
     }
     const url = new URL(ROOTS[target.service as keyof typeof ROOTS] + "/");
@@ -352,7 +358,7 @@ export async function executeGoogleWorkspaceApiTool(input: {
   if (!operation || !contract.validate(operation.name, input.parameters)) {
     throw failure(422, "google_workspace_arguments_invalid", "Invalid Google Workspace action arguments.");
   }
-  if (!input.grantedScopes?.length || !isGoogleWorkspaceToolGranted(operation.name, input.grantedScopes)) {
+  if (!input.grantedScopes?.length || !isGoogleWorkspaceApiToolGranted(operation.name, input.grantedScopes)) {
     throw failure(403, "google_workspace_scope_denied", "This Google Workspace action is not covered by the connected account’s granted scopes.");
   }
   return googleWorkspaceApiClient(input.headers, input.request, input.grantedScopes, input.signal, input.deadlineAt)
@@ -383,7 +389,7 @@ export async function probeGoogleWorkspaceApi(connection: { transport: string; c
   if (googleNativeConnectionAllows(connection,"docs__read_doc") && (scopes.includes("https://www.googleapis.com/auth/documents.readonly") || scopes.includes("https://www.googleapis.com/auth/documents"))) {
     return { service: "docs", verified: "consent_only", providerRequestVerified: false };
   }
-  const grantedOperation = OPERATIONS.find((operation) => googleNativeConnectionAllows(connection, operation.name) && isGoogleWorkspaceToolGranted(operation.name, scopes));
+  const grantedOperation = OPERATIONS.find((operation) => googleNativeConnectionAllows(connection, operation.name) && isGoogleWorkspaceApiToolGranted(operation.name, scopes));
   if (grantedOperation) {
     const service = googleWorkspaceToolTarget(grantedOperation.name)?.service ?? "workspace";
     return { service, verified: "consent_only", providerRequestVerified: false };

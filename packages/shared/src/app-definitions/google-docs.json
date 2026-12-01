@@ -35,7 +35,7 @@
       "ownershipModes": [
         "customer"
       ],
-      "whenToUse": "Use the standard API without Workspace MCP preview enrollment.",
+      "whenToUse": "Connect directly using your own Google Cloud project.",
       "defaults": {
         "serverUrl": "https://www.googleapis.com",
         "authorizationEndpoint": "https://accounts.google.com/o/oauth2/v2/auth",

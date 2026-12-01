@@ -235,7 +235,8 @@ export function createToolCatalogPublication(db: Db, { now, audit, getConnection
       // effect because it is read only for plugin connections.
       const riskLevel = connection.transport === "plugin"
         ? pluginDeclaredRisk(descriptor)
-        : classifyRisk(descriptor, connectorPolicy.sourceTemplateKey);
+        : provider?.isToolName(descriptor.name) ? provider.risk(descriptor.name)
+          : classifyRisk(descriptor, connectorPolicy.sourceTemplateKey);
       const hash = descriptorHash(descriptor, riskLevel);
       const schemaHash = stableHash(descriptor.inputSchema ?? {});
       const existing = existingByName.get(descriptor.name);

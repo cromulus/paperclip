@@ -1,3 +1,4 @@
+import { googleWorkspaceToolTarget } from "@paperclipai/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GOOGLE_WORKSPACE_API_TOOLS,
@@ -61,6 +62,23 @@ describe("Google Workspace native REST catalog", () => {
     expect(googleWorkspaceApiRisk("calendar__delete_event")).toBe("destructive");
     const listing = GOOGLE_WORKSPACE_API_TOOLS.find(tool => tool.name === "gmail__search_messages")!;
     expect(isCurrentGoogleWorkspaceApiCatalogEntry({ toolName: listing.name, versionHash: "wrong", schemaHash: null, riskLevel: "read" })).toBe(false);
+  });
+
+  it("keeps Gmail history native-only and requires a bounded read with current Gmail consent", async () => {
+    expect(googleWorkspaceToolTarget("gmail__list_history")).toBeNull();
+    const denied = requestRecorder();
+    await expect(call("gmail__list_history", { startHistoryId: "123" }, [scopes.gmailCompose], denied.request))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(call("gmail__list_history", { startHistoryId: "123", maxResults: 101 }, [scopes.gmailRead], denied.request))
+      .rejects.toMatchObject({ status: 422 });
+    expect(denied.calls).toHaveLength(0);
+    const allowed = requestRecorder(jsonResponse({ history: [], historyId: "125", nextPageToken: "next" }));
+    await expect(call("gmail__list_history", { startHistoryId: "123", maxResults: 25, pageToken: "cursor" }, [scopes.gmailRead], allowed.request))
+      .resolves.toEqual({ history: [], historyId: "125", nextPageToken: "next" });
+    expect(allowed.calls).toHaveLength(1);
+    const sent = new URL(allowed.calls[0]!.url);
+    expect(sent.origin + sent.pathname).toBe("https://gmail.googleapis.com/gmail/v1/users/me/history");
+    expect(Object.fromEntries(sent.searchParams)).toEqual({ startHistoryId: "123", maxResults: "25", pageToken: "cursor", historyTypes: "messageAdded" });
   });
 
   it("requires the reviewed native connection identity", () => {
