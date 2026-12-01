@@ -46,6 +46,7 @@ import { createHeartbeatRunState, getAdapterSessionCodec } from "./run-state.js"
 import { buildEffectiveRunSessionConfigMetadata } from "./workspaces.js";
 import { createHeartbeatRunCompletion, type CompleteHeartbeatRunInput, type FailHeartbeatRunInput, type HeartbeatRunCompletionDependencies } from "./run-completion.js";
 import { createHeartbeatAgentStatus } from "./agent-status.js";
+import { createHeartbeatRetries } from "./retries.js";
 import { prepareNativeHeartbeatRun } from "../native-runtime/prepare-native-run.js";
 import { buildNativeCompletionContract } from "../native-runtime/completion-contracts.js";
 import { readPendingNativeRunStop } from "../native-runtime/native-cancellation-request.js";
@@ -1835,6 +1836,35 @@ describe.skipIf(!support.supported && !process.env.PAPERCLIP_TEST_DATABASE_URL)(
     expect(f.deps.scheduleBoundedRetryForRun).toHaveBeenCalledWith(expect.objectContaining({ id: f.run.id }), f.agent);
   });
 
+  // The workspace provider kept its polled preparation pending until its own
+  // deadline, then answered `storage_pending` before any workspace effect, as
+  // staging recorded while a project's storage was still provisioning.
+  const storagePending = () => workspaceProviderCallFailure(new JsonRpcCallError({ code: PLUGIN_RPC_ERROR_CODES.WORKER_ERROR,
+    message: "private provider text", data: workspaceOperationErrorData(new PluginWorkspaceOperationError("storage_pending")) }));
+
+  it.each(["fresh", "started", "retained"] as const)("routes a %s pending project storage answer through bounded bootstrap recovery", async scenario => {
+    const f = await fixture({ runtimeMode: scenario === "retained" ? "native" : "legacy" });
+    f.deps.scheduleBoundedRetryForRun.mockResolvedValueOnce({ outcome: "not_scheduled", reason: "Fixture scheduler boundary", issueId: null });
+    await f.completion.failRunSetup(f.setup(storagePending(), scenario === "started"));
+    const failed = await read(f.run.id);
+    expect(failed).toMatchObject({ status: "failed", errorCode: scenario === "fresh" ? "workspace_storage_pending" : "setup_failed",
+      error: "Project storage is still being prepared; retry the same workspace shortly" });
+    expect(failed.error).not.toContain("private");
+    if (scenario === "fresh") {
+      expect(failed.resultJson).toMatchObject({ executionRecovery: { kind: "bootstrap", providerWorkStarted: false },
+        workspaceProviderFailure: { kind: "provider", reason: "storage_pending", retryable: true } });
+      expect(f.deps.scheduleBoundedRetryForRun).toHaveBeenCalledWith(expect.objectContaining({ id: f.run.id }), f.agent);
+    } else expect(f.deps.scheduleBoundedRetryForRun).not.toHaveBeenCalled();
+  });
+
+  it.each(["remote_incomplete", "context_changed", "deadline_exceeded"] as const)("keeps a retryable %s provider answer a generic setup failure", async reason => {
+    const f = await fixture();
+    await f.completion.failRunSetup(f.setup(workspaceProviderCallFailure(new JsonRpcCallError({ code: PLUGIN_RPC_ERROR_CODES.WORKER_ERROR,
+      message: "private provider text", data: workspaceOperationErrorData(new PluginWorkspaceOperationError(reason)) }))));
+    expect(await read(f.run.id)).toMatchObject({ status: "failed", errorCode: "setup_failed" });
+    expect(f.deps.scheduleBoundedRetryForRun).not.toHaveBeenCalled();
+  });
+
   it("keeps a found project authentication conflict a configuration gap that blocks for the board", async () => {
     const f = await fixture();
     const conflict = unprocessable("This agent's managed AI connection conflicts with project authentication settings in .claude/settings.json.",
@@ -2096,6 +2126,20 @@ describe.skipIf(!support.supported && !process.env.PAPERCLIP_TEST_DATABASE_URL)(
       const fCreateErr = await fixture({}, `${tag}${randomUUID().slice(0, 6)}`);
       const [hermesCreateAgent] = await db.update(agents).set({ adapterType: "hermes_gateway" })
         .where(eq(agents.id, fCreateErr.agent.id)).returning();
+      const unreachable = () => { throw new Error("retry scheduling passed the reconciliation gate"); };
+      const realRetries = createHeartbeatRetries(db, {
+        hasCaseHandoffForRun: async () => false,
+        getAgent: unreachable, getRun: unreachable, resolveSessionBeforeForWakeup: unreachable,
+        resolveResponsibleUserIdForRunContext: unreachable, getAgentInvokability: unreachable,
+        appendRunEvent: unreachable, escalatePlanApprovalResumeFailureNeedsAttention: unreachable,
+        recordPlanApprovalResumeFailureRetry: unreachable, setRunStatusIfRunning: unreachable,
+        setWakeupStatus: unreachable, releaseIssueExecutionAndPromote: unreachable, finalizeAgentStatus: unreachable,
+        getWorktreeExecutionCutoff: unreachable, applyRunDispatchPostCommitEffects: unreachable,
+        runDispatch: { nextScheduledRetryAt: unreachable, evaluateScheduledRetryGate: unreachable,
+          promoteDueScheduledRetries: unreachable, promoteScheduledRetry: unreachable },
+      });
+      fCreateErr.deps.scheduleBoundedRetryForRun.mockImplementation((run, agent, opts) =>
+        realRetries.scheduleBoundedRetryForRun(run, agent, opts));
       await fCreateErr.completion.completeRun({
         ...fCreateErr.input,
         agent: hermesCreateAgent!,
@@ -2121,7 +2165,14 @@ describe.skipIf(!support.supported && !process.env.PAPERCLIP_TEST_DATABASE_URL)(
       expect(createErrPersisted?.status).toBe("failed");
       expect(hasConversationContinuationPolicy(createErrPersisted?.resultJson)).toBe(false);
       expect(legacyExecutionNeedsReconciliation(createErrPersisted!)).toBe(true);
-      expect(fCreateErr.deps.scheduleBoundedRetryForRun).not.toHaveBeenCalled();
+      const retryOutcomes = await Promise.all(
+        fCreateErr.deps.scheduleBoundedRetryForRun.mock.results.map(result => result.value),
+      );
+      expect(retryOutcomes).toEqual(retryOutcomes.map(() => expect.objectContaining({
+        outcome: "not_scheduled", errorCode: "legacy_execution_requires_reconciliation",
+      })));
+      expect(await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+        .where(eq(heartbeatRuns.retryOfRunId, fCreateErr.run.id))).toEqual([]);
     }
   });
 });
