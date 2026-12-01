@@ -374,3 +374,50 @@ test('the policy step fails when the loaded policy exits without reporting a wri
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Exercise real git ancestry and blob checks. Only the canonical network fetch and
+// repository metadata are substituted; author fields cannot establish provenance.
+test('fork upstream imports require canonical ancestry and exact controlled blobs', async () => {
+  const { verifyUpstreamImport } = await import('../lockfile-trust.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'upstream-lock-trust-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    git('init'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'trusted upstream lock\n');
+    git('add', '.'); git('commit', '-m', 'upstream');
+    const upstream = git('rev-parse', 'HEAD');
+    writeFileSync(path.join(dir, 'feature.txt'), 'fork feature');
+    git('add', '.'); git('commit', '-m', 'fork feature');
+    const fetches = [];
+    const input = {
+      repository: 'cromulus/paperclip', headRepo: 'cromulus/paperclip',
+      changedPaths: ['pnpm-lock.yaml'], headSha: git('rev-parse', 'HEAD'),
+      api: () => JSON.stringify({ source: { full_name: 'paperclipai/paperclip' } }),
+      git: (command, args) => {
+        assert.equal(command, 'git');
+        if (args[0] === 'fetch') { fetches.push(args); return ''; }
+        if (args.join(' ') === 'rev-parse FETCH_HEAD') return upstream;
+        return git(...args);
+      },
+    };
+    const proof = verifyUpstreamImport(input);
+    assert.equal(proof.allowed, true);
+    assert.deepEqual(fetches[0], ['fetch', '--no-tags', 'https://github.com/paperclipai/paperclip.git', 'refs/heads/master']);
+    assert.equal(classifyPullRequest({ ...base, baseRepo: input.repository, headRepo: input.headRepo,
+      changedPaths: input.changedPaths, upstreamImport: proof }).writer, 'upstream-import');
+    assert.equal(classifyPullRequest({ ...base, changedPaths: input.changedPaths, upstreamImport: proof }).allowed, false);
+    assert.equal(verifyUpstreamImport({ ...input, headRepo: 'attacker/paperclip' }), null);
+    assert.equal(verifyUpstreamImport({ ...input, repository: 'paperclipai/paperclip' }), null);
+    assert.equal(verifyUpstreamImport({ ...input, api: () => JSON.stringify({ source: { full_name: 'attacker/paperclip' } }) }), null);
+    assert.equal(verifyUpstreamImport({ ...input, changedPaths: ['tests/runner-e2e/report-lock.json'] }), null);
+    writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'modified by contributor\n');
+    git('add', '.'); git('commit', '-m', 'tamper');
+    assert.equal(verifyUpstreamImport({ ...input, headSha: git('rev-parse', 'HEAD') }), null);
+    git('rm', 'pnpm-lock.yaml'); git('commit', '-m', 'delete lock');
+    assert.equal(verifyUpstreamImport({ ...input, headSha: git('rev-parse', 'HEAD') }), null);
+    git('checkout', '--orphan', 'unrelated');
+    writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'trusted upstream lock\n');
+    git('add', '.'); git('commit', '-m', 'unrelated matching bytes');
+    assert.throws(() => verifyUpstreamImport({ ...input, headSha: git('rev-parse', 'HEAD') }));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -60,3 +60,11 @@ test('passes when Dependabot changes a sandbox provider lockfile', () => {
   const files = makeFiles(['packages/plugins/sandbox-providers/daytona/package.json', 'packages/plugins/sandbox-providers/daytona/pnpm-lock.yaml']);
   assert.equal(checkLockfile(files, 'dependabot[bot]', 'dependabot/npm_and_yarn/packages/plugins/sandbox-providers/daytona/zod-4.6.6').passed, true);
 });
+
+test('accepts only the explicit verified upstream-import writer from trusted policy', () => {
+  const files = [{ filename: 'pnpm-lock.yaml' }];
+  assert.equal(checkLockfile(files, 'human', 'sync/upstream', 'upstream-import').passed, true);
+  for (const writer of [undefined, 'upstream', 'true', 'refresh-bot']) {
+    assert.equal(checkLockfile(files, 'human', 'sync/upstream', writer).passed, false);
+  }
+});
