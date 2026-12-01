@@ -249,6 +249,12 @@ test("dynamic server workers scale cleanly across 4-core and 8-core runners whil
   assert.equal(defaultServerParallelWorkers("general", 8), 7);
   assert.equal(defaultServerParallelWorkers("general", 16), 8);
 
+  assert.equal(defaultServerParallelWorkers("native", 1), 1);
+  assert.equal(defaultServerParallelWorkers("native", 4), 4);
+  assert.equal(defaultServerParallelWorkers("native", 8), 4);
+  assert.equal(defaultServerParallelWorkers("native", 16), 4);
+  assert.equal(resolveServerParallelWorkers("native", { PAPERCLIP_VITEST_MAX_WORKERS: "2" }), 2);
+
   assert.equal(defaultServerParallelWorkers("serialized", 1), 1);
   assert.equal(defaultServerParallelWorkers("serialized", 4), 3);
   assert.equal(defaultServerParallelWorkers("serialized", 8), 5);
@@ -280,7 +286,7 @@ test("dynamic server workers scale cleanly across 4-core and 8-core runners whil
     ]) {
       for (const [modeArgs, expectedWorkers] of [
         [["--mode", "general", "--group", "general-server-without-chat-or-native-runner", "--shard-index", "0", "--shard-count", "12"], expectedGeneral],
-        [["--mode", "general", "--group", "general-server-native-runner"], expectedGeneral],
+        [["--mode", "general", "--group", "general-server-native-runner"], 4],
         [["--mode", "serialized", "--shard-index", "0", "--shard-count", "9"], expectedSerialized],
       ]) {
         const result = spawnSync(process.execPath, [script, ...modeArgs], {

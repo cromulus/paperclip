@@ -637,7 +637,7 @@ async function runGeneralGroup(routeTests, groupName, shardIndex = null, shardCo
         // Each file owns its database, home, and processes. Keep cases serial,
         // but overlap long real lease windows across isolated fork workers.
         ...(hasSharedTestDatabase ? serializedServerVitestArgs
-          : ["--pool=forks", "--isolate", "--fileParallelism", `--maxWorkers=${resolveWorkers("general")}`]),
+          : ["--pool=forks", "--isolate", "--fileParallelism", `--maxWorkers=${resolveWorkers("native")}`]),
         ...suites],
       `native runner vertical-slice suite${shardSuffix}`,
     );

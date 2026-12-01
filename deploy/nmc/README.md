@@ -115,7 +115,10 @@ contracts; they do not establish live Google consent or measured production late
 Use Node 24, the pinned pnpm version, and the Rust toolchain declared in
 `packages/paperclip-runner/rust-toolchain.toml` for native checks. Native test
 groups compile their fixtures before starting parallel workers, including on a
-cold fork cache; compilation failures stop the group. Run focused tests while editing, then
+cold fork cache; compilation failures stop the group. The dedicated native group
+runs at most four files concurrently by default because each file starts multiple
+real processes and a database. `PAPERCLIP_VITEST_MAX_WORKERS` remains an explicit
+override. Run focused tests while editing, then
 qualify the final commit with every required job in `pr.yml`: policy, typechecks,
 workspace and server tests, builds, browser tests, and Runner checks. The `verify`
 and `e2e` aggregate jobs must pass. A green subset is not full qualification.

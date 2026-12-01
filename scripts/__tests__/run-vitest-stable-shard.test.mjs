@@ -813,7 +813,7 @@ test("default chat isolation leaves explicit groups and shared databases unchang
 });
 
 for (const [label, modeArgs, lane] of [
-  ["general-server-native-runner", ["--mode", "general", "--group", "general-server-native-runner"], "general"],
+  ["general-server-native-runner", ["--mode", "general", "--group", "general-server-native-runner"], "native"],
   ["general-server-without-chat-or-native-runner", ["--mode", "general", "--group", "general-server-without-chat-or-native-runner", "--shard-index", "0", "--shard-count", "12"], "general"],
   ["general-chat", ["--mode", "general", "--group", "general-chat", "--shard-index", "0", "--shard-count", "2"], "general"],
   ["serialized", ["--mode", "serialized", "--shard-index", "4", "--shard-count", "9"], "serialized"],
