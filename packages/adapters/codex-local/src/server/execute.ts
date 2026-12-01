@@ -843,7 +843,13 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       endpointPath: server.url,
       bearerToken: server.token,
     }));
-    const managedContextGateways = managedMcpGatewaysFromContext(context);
+    // Run preparation supplies controller-relative gateway paths. Resolve them
+    // once so authorization capture and remote config use the same endpoint,
+    // including when the controller is publicly reachable without a bridge.
+    const managedContextGateways = managedMcpGatewaysFromContext(context).map((gateway) => ({
+      ...gateway,
+      endpointPath: new URL(gateway.endpointPath, paperclipBaseEnv.PAPERCLIP_API_URL).toString(),
+    }));
     const originalManagedMcpGateways = mergeManagedCodexMcpGateways(
       runtimeMcpGateways,
       managedContextGateways,
@@ -852,9 +858,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       ...runtimeMcpServers,
       ...managedContextGateways.map((gateway) => ({
         name: gateway.name,
-        // Run preparation supplies controller-relative gateway paths. Resolve
-        // them before capturing host authorization for the callback bridge.
-        url: new URL(gateway.endpointPath, paperclipBaseEnv.PAPERCLIP_API_URL).toString(),
+        url: gateway.endpointPath,
         token: gateway.bearerToken,
         connectionId: `managed-context:${gateway.name}`,
       })),
