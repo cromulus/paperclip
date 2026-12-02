@@ -87,10 +87,11 @@ export function registerNativeIngressBootstrapRetrySuite(provider: "codex" | "op
       const digest = (file: string) => `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
       const opencode = join(runtimeRoot, "fake-opencode-ingress");
       const providerNode = provider === "opencode"
-        ? join(runtimeRoot, "owned-node", "runtime") : process.execPath;
+        ? join(runtimeRoot, "owned-node", "node") : process.execPath;
       const providerCalls = join(sandbox, "provider-calls.log");
       if (provider === "opencode") {
         // A remote provider must never use the controller's Node path, on any OS.
+        // Keep the Node basename: Linux uses it to select the sealed-script loader.
         await mkdir(dirname(providerNode), { recursive: true });
         await copyFile(process.execPath, providerNode);
         await chmod(providerNode, 0o500);
