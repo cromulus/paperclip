@@ -1446,10 +1446,13 @@ export function createToolGatewayService(
 
     const featureSettings = connectionRows.some(({ application }) => getAppDefinitionForApplicationKey(application.applicationKey)?.experimentalFeatureKey)
       ? await instanceSettingsService(db).getExperimental() : undefined;
+    const proxyBlockedConnectionIds = thirdPartyMcpProxiesDisabled()
+      ? new Set(connectionRows.filter(({ connection }) => isThirdPartyMcpProxyConnection(connection)).map(({ connection }) => connection.id))
+      : null;
     const eligibleRows = rows.filter(
       ({ catalogEntry, connection, application }) =>
         (!featureSettings || isConnectorFeatureEnabled(getAppDefinitionForApplicationKey(application.applicationKey), featureSettings)) &&
-        !(thirdPartyMcpProxiesDisabled() && isThirdPartyMcpProxyConnection(connection)) &&
+        !proxyBlockedConnectionIds?.has(connection.id) &&
         !isRetiredComposioConnection(connection) &&
         !(nativeProviderCatalogFor(connection) && !nativeProviderCatalogFor(connection)!.isCurrentEntry(catalogEntry)) &&
         !(isRailwayEndpoint(connection.config.url) && (isRailwayToolBlocked(catalogEntry.toolName) || (normalizeRailwayToolName(catalogEntry.toolName).startsWith(RAILWAY_TOOL_PREFIX) && connection.config.railwayApiStatus !== "available"))) &&
