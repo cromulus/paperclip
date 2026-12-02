@@ -1,10 +1,10 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import https, { createServer as createHttpsServer } from "node:https";
 import { createServer as createTcpServer } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { eq, sql } from "drizzle-orm";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
@@ -86,13 +86,20 @@ export function registerNativeIngressBootstrapRetrySuite(provider: "codex" | "op
           identity: { kind: provider } }, normalizedSessionId: native.normalizedSessionId }));
       const digest = (file: string) => `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
       const opencode = join(runtimeRoot, "fake-opencode-ingress");
-      const providerNode = provider === "opencode" && process.platform === "linux"
-        ? join(runtimeRoot, "node") : process.execPath;
+      const providerNode = provider === "opencode"
+        ? join(runtimeRoot, "owned-node", "node") : process.execPath;
       const providerCalls = join(sandbox, "provider-calls.log");
       if (provider === "opencode") {
-        if (process.platform === "linux") {
-          await copyFile(process.execPath, providerNode);
-          await chmod(providerNode, 0o500);
+        // A remote provider must never use the controller's Node path, on any OS.
+        // Keep the Node basename: Linux uses it to select the sealed-script loader.
+        await mkdir(dirname(providerNode), { recursive: true });
+        await copyFile(process.execPath, providerNode);
+        await chmod(providerNode, 0o500);
+        const libraries = join(dirname(process.execPath), "..", "lib");
+        for (const name of (await readdir(libraries).catch(() => [] as string[])).filter(name => /^libnode\..*\.dylib$/.test(name))) {
+          const library = join(dirname(providerNode), name);
+          await copyFile(join(libraries, name), library);
+          await chmod(library, 0o600);
         }
         const script = resolve(runnerWorkspace, "../test/fixtures/fake-opencode-server.mjs");
         execFileSync("cc", ["-x", "c", "-o", opencode, "-"], { input:

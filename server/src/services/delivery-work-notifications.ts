@@ -60,6 +60,7 @@ export const DELIVERY_QUEUES = {
   directoryCleanup: "directory-cleanup",
   instructionCommit: "instruction-commit",
   scheduledRetryCancellation: "scheduled-retry-cancellation",
+  googlePush: "google-push-watches",
   executionFinalization: "execution-finalization",
   workspaceRecovery: "workspace-recovery",
   providerLimitResume: "provider-limit-resume",
@@ -165,6 +166,8 @@ export const DELIVERY_QUEUES = {
   caseHandoffs: "case-handoffs",
   nativeHarnessBackupExpiration: "native-harness-backup-expiration",
   nativeCheckpointExpiration: "native-checkpoint-expiration",
+  claimLeaseExpiry: "claim-lease-expiry",
+  scheduledBoardPosts: "scheduled-board-posts",
 } as const;
 export type DeliveryQueue = typeof DELIVERY_QUEUES[keyof typeof DELIVERY_QUEUES];
 

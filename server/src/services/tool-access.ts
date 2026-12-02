@@ -10,6 +10,7 @@ import { connectionHealthSchedule } from "./tool-access/catalog/health-schedule.
 import { assertAgentConnectionInstallAccess, assertAgentToolAssignmentInteractions, type ConnectionManagementContext } from "./connection-management.js";
 import { connectionActorUserId } from "./tool-access/actor.js";
 import { restConnectorFor } from "./connectors/rest-registry.js";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
 import { createConnectionCredentialValidation } from "./tool-access/connections/credential-validation.js";
 import { createConnectionGrants } from "./tool-access/connections/grants.js";
 import { createConnectionInstalls } from "./tool-access/connections/installs.js";
@@ -528,19 +529,19 @@ function googleSheetsAllowedSpreadsheetIds(
   );
 }
 
-function isGoogleSheetsConnectionConfig(
+function isGoogleSheetsRobotConnectionConfig(
   configValues: Record<string, unknown> | undefined,
 ): boolean {
   return (
-    configValues?.sourceTemplateKey === GOOGLE_SHEETS_GALLERY_KEY ||
+    (configValues?.sourceTemplateKey === GOOGLE_SHEETS_GALLERY_KEY && configValues?.connectionMethodKey !== "native-api") ||
     configValues?.templateId === GOOGLE_SHEETS_TEMPLATE_ID
   );
 }
 
-function normalizeGoogleSheetsConnectionConfig(
+function normalizeGoogleSheetsRobotConnectionConfig(
   configValues: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (!isGoogleSheetsConnectionConfig(configValues)) return configValues;
+  if (!isGoogleSheetsRobotConnectionConfig(configValues)) return configValues;
   const allowedSpreadsheetIds = googleSheetsAllowedSpreadsheetIds(configValues);
   if (allowedSpreadsheetIds.length === 0) {
     throw badRequest("Paste at least one Google Sheets link.");
@@ -868,7 +869,11 @@ export function toolAccessService(
     await loadPluginAppCatalog(db);
     return publishCatalog(...args);
   };
-  const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection);
+  const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection, async (connection, actor) => {
+    const grant = await vaultGrantForConnection(connection, actor);
+    const oauth = asRecord(asRecord(grant?.providerTenant).oauth);
+    return oauth.scopeSource === "requested_fallback" || !Array.isArray(oauth.scopes) ? [] : oauth.scopes.filter((scope): scope is string => typeof scope === "string");
+  });
   const listAppsNeedingAttention = createToolAppAttention(db, now);
   const aggregatorAccounts = createAggregatorAccounts(db, { options, secrets, audit, credentials: credentialAccess, getConnectionRow, requestRemoteHttpEndpoint, remoteTools: catalogDiscovery.remoteTools });
   const oauthState = createOAuthStateStore(db);
@@ -992,7 +997,7 @@ export function toolAccessService(
     config: Record<string, unknown>,
     options: { excludeConnectionId?: string } = {},
   ) {
-    if (!isGoogleSheetsConnectionConfig(config)) return;
+    if (!isGoogleSheetsRobotConnectionConfig(config)) return;
     const allowedSpreadsheetIds = googleSheetsAllowedSpreadsheetIds(config);
     if (allowedSpreadsheetIds.length === 0) return;
     const allowed = new Set(allowedSpreadsheetIds);
@@ -1009,7 +1014,7 @@ export function toolAccessService(
     for (const row of rows) {
       if (row.id === options.excludeConnectionId || row.companyId === companyId)
         continue;
-      if (!isGoogleSheetsConnectionConfig(row.config)) continue;
+      if (!isGoogleSheetsRobotConnectionConfig(row.config)) continue;
       for (const spreadsheetId of googleSheetsAllowedSpreadsheetIds(
         row.config,
       )) {
@@ -1913,6 +1918,25 @@ export function toolAccessService(
           "The selected provider does not match this incomplete connection",
         );
       }
+    } else if (requestedResumeConnection && !galleryEntry && input.resumeConnectionId) {
+      const storedSource =
+        asRecord(requestedResumeConnection.config).sourceTemplateKey ??
+        asRecord(requestedResumeConnection.transportConfig).sourceTemplateKey ??
+        asRecord(existingApplication?.metadata).sourceTemplateKey ??
+        asRecord(existingApplication?.metadata).galleryKey ??
+        asRecord(existingApplication?.metadata).source;
+      if (typeof storedSource === "string" && getConnectableAppDefinition(storedSource)) {
+        throw badRequest(
+          "The selected provider does not match this incomplete connection",
+        );
+      }
+      const storedEndpoint = linkEndpoint(asRecord(requestedResumeConnection.config).url);
+      const requestedEndpoint = linkEndpoint(input.link);
+      if (storedEndpoint && requestedEndpoint && storedEndpoint !== requestedEndpoint) {
+        throw badRequest(
+          "The server URL does not match this incomplete connection",
+        );
+      }
     }
     // Reconnect is not a second identity decision. Removed connections retain
     // their row precisely so the next credential can be attached to the same
@@ -2389,7 +2413,7 @@ export function toolAccessService(
         [GOOGLE_SHEETS_ALLOWED_SPREADSHEET_IDS_ENV]:
           allowedSpreadsheetIds.join(","),
       };
-      config = normalizeGoogleSheetsConnectionConfig(config);
+      config = normalizeGoogleSheetsRobotConnectionConfig(config);
       await assertGoogleSheetsSpreadsheetOwnership(companyId, config);
     }
     if (transport === "mcp_remote")
@@ -2490,6 +2514,7 @@ export function toolAccessService(
       current: typeof connectionGrants.$inferSelect;
     } | null = null;
     let personalPublicSetupEstablished = false;
+    const saveNativeDraft = Boolean(input.saveDraft && nativeProviderCatalogFor({ transport, config }));
 
     try {
       const credentialFields =
@@ -2517,7 +2542,7 @@ export function toolAccessService(
           }
           continue;
         }
-        if (!value && field.required !== false) {
+        if (!value && field.required !== false && !saveNativeDraft) {
           throw badRequest(`Missing credential value for ${field.configPath}`);
         }
         if (!value) continue;
@@ -2963,7 +2988,7 @@ export function toolAccessService(
       if (input.saveDraft && awsMcpMethodUsesIssuer(galleryEntry?.slug, method?.key)) {
         await workloadIdentityService(db).ensureActiveKey(companyId);
       }
-      if (input.saveDraft && (remoteMcpConnector || method?.credentialMinter)) {
+      if (input.saveDraft && (remoteMcpConnector || saveNativeDraft || method?.credentialMinter)) {
         return { connectionId: connectionRow.id, application: toApplication(applicationRow), connection: toConnection(connectionRow),
           catalog: [], actions: { readOnly: [], canMakeChanges: [] }, suggestedDefaults: { access: "all_agents", askFirstRiskLevels: [] } };
       }
@@ -4112,6 +4137,23 @@ export function toolAccessService(
   }
 
   return {
+    /** Background notifications use only a live organization grant on the separated service. */
+    googlePushCredentials: async (companyId: string, connectionId: string) => {
+      const connection = await getConnectionRow(connectionId, companyId);
+      const service = connection.config.sourceTemplateKey;
+      if (!connection.enabled || connection.status !== "active" || connection.transport !== "rest_api" || connection.config.connectionMethodKey !== "customer-workspace-api"
+        || !["gmail", "google-calendar"].includes(String(service)) || connection.credentialPolicy === "per_user" || asRecord(connection.config.googlePush).enabled !== true) throw forbidden("Google notifications are not authorized");
+      const actor = { actorType: "system" as const, actorId: "google-push" };
+      let grant = await vaultGrantForConnection(connection, actor);
+      if (!grant || grant.kind !== "organization" || grant.status !== "active") throw forbidden("An active organization Google grant is required");
+      const headers = await resolveCredentialHeaders(connection, actor);
+      grant = await vaultGrantForConnection(connection, actor);
+      const oauth = asRecord(asRecord(grant?.providerTenant).oauth);
+      const scopes = Array.isArray(oauth.scopes) ? oauth.scopes : [];
+      if (!grant || grant.status !== "active" || grant.kind !== "organization" || oauth.scopeSource === "requested_fallback"
+        || !(service === "gmail" ? scopes.includes("https://www.googleapis.com/auth/gmail.readonly") : scopes.some(s => ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.events.readonly"].includes(String(s))))) throw forbidden("Google has not granted this notification permission");
+      return { headers, grantId: grant.id };
+    },
     /** Identity-only verification: no bot installation/repository access required. */
     verifyPersonalGitHubIdentity: async (companyId: string, connectionId: string, userId: string) => {
       const [connection] = await db.select().from(toolConnections).where(and(eq(toolConnections.companyId, companyId), eq(toolConnections.id, connectionId), eq(toolConnections.enabled, true)));
@@ -4864,6 +4906,20 @@ export function toolAccessService(
       return connections;
     },
 
+    /**
+     * Every tool connection row of the company, including the rows
+     * `listConnections` leaves out (a connector whose plugin is unavailable).
+     * The list route reports the difference, so a reader can tell a complete
+     * list from a filtered one.
+     */
+    countConnections: async (companyId: string): Promise<number> => {
+      const [row] = await db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(toolConnections)
+        .where(eq(toolConnections.companyId, companyId));
+      return row?.total ?? 0;
+    },
+
     createConnection: async (
       companyId: string,
       input: CreateToolConnection,
@@ -4881,7 +4937,7 @@ export function toolAccessService(
         throw unprocessable("Only tool connections can be created here");
       if (transport === "chat_sdk" || transport === "voice")
         throw unprocessable("Chat and voice connections cannot be created here");
-      const config = normalizeGoogleSheetsConnectionConfig(
+      const config = normalizeGoogleSheetsRobotConnectionConfig(
         input.config ?? input.transportConfig ?? {},
       );
       await assertConnectorConnectionSetupEnabled({ config, applicationId, companyId });
@@ -4948,7 +5004,7 @@ export function toolAccessService(
               typeof config.sourceTemplateKey === "string" ? getConnectableAppDefinition(config.sourceTemplateKey)?.agentInstructions : null,
             ),
             config,
-            transportConfig: isGoogleSheetsConnectionConfig(config)
+            transportConfig: isGoogleSheetsRobotConnectionConfig(config)
               ? config
               : (input.transportConfig ?? config),
             credentialRefs: input.credentialRefs ?? [],
@@ -5004,7 +5060,7 @@ export function toolAccessService(
         });
       }
       if (existing.connectionPurpose === "ai" && (input.config || input.transportConfig || input.credentialRefs || input.credentialSecretRefs || (input.credentialPolicy && input.credentialPolicy !== existing.credentialPolicy))) throw badRequest("Use AI account reconnect to change credentials. Provider, sign-in method, and ownership cannot be changed.");
-      const config = normalizeGoogleSheetsConnectionConfig(
+      let config = normalizeGoogleSheetsRobotConnectionConfig(
         input.config ?? input.transportConfig ?? existing.config,
       );
       if (input.config?.methodConfig !== undefined && typeof config.sourceTemplateKey === "string") {
@@ -5036,7 +5092,7 @@ export function toolAccessService(
           enabled: input.enabled ?? existing.enabled,
           ...(input.agentInstructions !== undefined ? { agentInstructions: input.agentInstructions } : {}),
           config,
-          transportConfig: isGoogleSheetsConnectionConfig(config)
+          transportConfig: isGoogleSheetsRobotConnectionConfig(config)
             ? config
             : (input.transportConfig ?? config),
           credentialRefs: input.credentialRefs ?? existing.credentialRefs,
@@ -5047,9 +5103,19 @@ export function toolAccessService(
         })
         .where(eq(toolConnections.id, connectionId))
         .returning();
-      const [row] = existing.transport === "chat_sdk"
+      const configuredGooglePush = asRecord(existing.config.googlePush).enabled === true || asRecord(config.googlePush).enabled === true;
+      const [row] = existing.transport === "chat_sdk" || configuredGooglePush
         ? await db.transaction(async tx => {
-            await notifyChatEndpointWork(tx, existing.id, existing.companyId);
+            if (existing.transport === "chat_sdk") await notifyChatEndpointWork(tx, existing.id, existing.companyId);
+            if (configuredGooglePush) {
+              const [fresh] = await tx.select({config:toolConnections.config}).from(toolConnections).where(eq(toolConnections.id,existing.id)).for("update");
+              if (!input.config && !input.transportConfig && fresh) config = {...config,googlePush:fresh.config.googlePush};
+              if ((input.enabled === true && !existing.enabled) || (input.status === "active" && existing.status !== "active")) {
+                const state = asRecord(config.googlePush);
+                if (state.enabled === true) config = {...config,googlePush:{...state,status:"awaiting_authorization",nextAt:Date.now()}};
+              }
+              await notifyDeliveryWork(tx,DELIVERY_QUEUES.googlePush);
+            }
             const rows = await write(tx as unknown as Db);
             // Credential resolution must never observe the binding rebuild's
             // delete/insert gap after a configuration wake.

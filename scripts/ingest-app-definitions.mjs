@@ -1919,6 +1919,10 @@ const reviewedGoogleSlugs = [
   "google-chat",
   "google-people",
   "google-workspace-search",
+  "google-meet",
+  "google-routes",
+  "google-places",
+  "google-translate",
 
 ];
 for (const slug of reviewedGoogleSlugs) {
@@ -2025,7 +2029,6 @@ const aiCatalogEntries = [
   { slug: "openai", name: "OpenAI", provider: "openai", subscription: true, envKey: "OPENAI_API_KEY", url: "https://api.openai.com/*" },
   { slug: "openrouter", name: "OpenRouter", provider: "openrouter", envKey: "OPENROUTER_API_KEY", url: "https://openrouter.ai/api/*" },
   { slug: "xai", name: "Grok", provider: "xai", subscription: true, envKey: "XAI_API_KEY", url: "https://api.x.ai/*" },
-  { slug: "google", name: "Google Gemini", provider: "google", envKey: "GEMINI_API_KEY", url: "https://generativelanguage.googleapis.com/*" },
   { slug: "bedrock", name: "Amazon Bedrock", provider: "anthropic", envKey: "AWS_BEARER_TOKEN_BEDROCK", description: "Use Claude through Amazon Bedrock with a Bedrock API key and AWS region." },
   { slug: "responses-api", name: "Responses API", provider: "openai", envKey: "OPENAI_API_KEY", description: "Connect any compatible harness to an OpenAI Responses-compatible provider or gateway, including Emissary." },
   { slug: "messages-api", name: "Messages API", provider: "anthropic", envKey: "ANTHROPIC_API_KEY", description: "Connect any compatible harness to an Anthropic Messages-compatible provider or gateway." },
@@ -2243,13 +2246,17 @@ const reviewReport = {
     };
   }),
 };
+if (definitionsOnly) {
+  apps.splice(0, apps.length, ...fs.readdirSync(out).filter(name => name.endsWith(".json")).sort()
+    .map(name => JSON.parse(fs.readFileSync(path.join(out, name), "utf8"))));
+}
 for (const app of apps) {
   validateApp(app);
   if (parsedCaptures[app.slug] && parsedCaptures[app.slug].length === 0)
     throw new Error(`${app.slug}: capture has no states`);
 }
 fs.mkdirSync(out, { recursive: true });
-for (const app of apps)
+if (!definitionsOnly) for (const app of apps)
   fs.writeFileSync(
     path.join(out, `${app.slug}.json`),
     JSON.stringify(app, null, 2) + "\n",

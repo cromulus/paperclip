@@ -579,6 +579,28 @@ function hasScheduledSuitesForRun(opts, sel) {
   return true;
 }
 
+let nativeFixturesPrepared = false;
+async function prepareNativeRunnerFixtures(files) {
+  if (nativeFixturesPrepared || !files.some(file => nativeRunnerSuites.includes(file))) return;
+  // On a cold fork cache, parallel beforeAll hooks wait on Cargo's shared build-directory
+  // lock and can exhaust their timeout before compiling. Prepare the real
+  // fixtures once before workers start; their own Cargo freshness checks remain.
+  for (const profile of process.env.CI ? ["release"] : ["release", "dev"]) {
+    console.log(`\n[test:run] preparing native Runner ${profile} fixtures`);
+    await new Promise((resolve, reject) => {
+      const child = spawn("cargo", ["build", "--locked", "--profile", profile,
+        "--manifest-path", "runner/Cargo.toml", "-p", "paperclip-runner-core",
+        "--bins", "--example", "recovery-fixture"], {
+        cwd: path.join(repoRoot, "packages/paperclip-runner"), stdio: "inherit", timeout: 600_000,
+      });
+      child.once("error", reject);
+      child.once("close", (code, signal) => code === 0 ? resolve()
+        : reject(new Error(`Native Runner fixture build failed (${signal ?? code})`)));
+    });
+  }
+  nativeFixturesPrepared = true;
+}
+
 async function runGeneralGroup(routeTests, groupName, shardIndex = null, shardCount = null, additionalExcludedSuites = []) {
   if (groupName === generalChatGroupName) {
     const shardFiles = selectChatSuites(shardIndex, shardCount);
@@ -609,12 +631,13 @@ async function runGeneralGroup(routeTests, groupName, shardIndex = null, shardCo
     console.log(
       `\n[test:run] general-server-native-runner${shardSuffix} running ${suites.length} of ${allNativeSuites.length} suites`,
     );
+    await prepareNativeRunnerFixtures(suites);
     await runVitest(
       ["--project", "@paperclipai/server",
         // Each file owns its database, home, and processes. Keep cases serial,
         // but overlap long real lease windows across isolated fork workers.
         ...(hasSharedTestDatabase ? serializedServerVitestArgs
-          : ["--pool=forks", "--isolate", "--fileParallelism", `--maxWorkers=${resolveWorkers("general")}`]),
+          : ["--pool=forks", "--isolate", "--fileParallelism", `--maxWorkers=${resolveWorkers("native")}`]),
         ...suites],
       `native runner vertical-slice suite${shardSuffix}`,
     );
@@ -638,6 +661,7 @@ async function runGeneralGroup(routeTests, groupName, shardIndex = null, shardCo
       }
 
       const workers = resolveWorkers("general");
+      await prepareNativeRunnerFixtures(shardFiles);
       await runVitest(
         [
           "--project",
@@ -661,6 +685,7 @@ async function runGeneralGroup(routeTests, groupName, shardIndex = null, shardCo
       return;
     }
 
+    await prepareNativeRunnerFixtures(files);
     const excludeRouteArgs = routeTests.flatMap((file) => ["--exclude", file.serverPath]);
     for (const suite of excludedSuites) {
       if (suite.startsWith("server/")) {

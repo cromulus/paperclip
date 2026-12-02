@@ -1,4 +1,6 @@
 import { DELIVERY_QUEUES, subscribeDeliveryWork } from "../services/delivery-work-notifications.js";
+import { UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE } from "../services/tool-access/catalog/failures.js";
+import { repairUnsupportedVoiceConnectionHealth } from "../services/tool-access/catalog/health.js";
 const googleSignIn = vi.hoisted(() => ({ cloudHosted: true }));
 vi.mock("../services/google-sign-in-availability.js", () => ({ paperclipGoogleSignInAvailable: () => googleSignIn.cloudHosted }));
 import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
@@ -24,6 +26,7 @@ import {
   activityLog,
   agents,
   authUsers,
+  chatEndpoints,
   companies,
   companyMemberships,
   companySecretBindings,
@@ -2999,6 +3002,103 @@ describeEmbeddedPostgres("tool access service", () => {
     await expect(service.startOAuth(company.id, connected.connectionId, {
       redirectUri: "https://paperclip.example.test/api/tools/oauth/callback", actor, workspaceServices: {},
     })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("saves a native Routes API draft without inventing a key or making a provider request",async()=>{
+    const company=await createCompany(db),service=createTestToolAccessService(db);
+    const provider=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>{throw Error("Draft setup must not contact Google")});
+    const connected=await service.connectGalleryApp(company.id,{galleryKey:"google-routes",connectionMethodKey:"native-api",grantKind:"organization",saveDraft:true});
+    expect(connected.connection.status).toBe("draft");expect(connected.connection.enabled).toBe(false);expect(connected.catalog).toEqual([]);expect(connected.connection.credentialSecretRefs).toEqual([]);expect(provider).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {slug:"google-calendar", method:"customer-workspace-api", scopes:["calendar.calendarlist.readonly","calendar.events"], prefix:"calendar__"},
+    {slug:"google-people", method:"native-api", scopes:["contacts.readonly"], prefix:"people__"},
+    {slug:"google-sheets", method:"native-api", scopes:["spreadsheets"], prefix:"sheets__"},
+    {slug:"google-slides", method:"native-api", scopes:["presentations"], prefix:"slides__"},
+    {slug:"google-meet", method:"native-api", scopes:["meetings.space.readonly"], prefix:"meet__"},
+    {slug:"google-workspace-search", method:"native-api", scopes:["drive.readonly"], prefix:"workspace__"},
+  ])("keeps $slug OAuth, discovery and agent access inside its separate native service", async ({slug,method,scopes,prefix}) => {
+    const company=await createCompany(db),userId=`native-google-${randomUUID()}`;
+    await grantBoardUser(db,company.id,userId,[],"owner");
+    const actor={actorType:"user" as const,actorId:userId},service=createTestToolAccessService(db);
+    const connected=await service.connectGalleryApp(company.id,{galleryKey:slug,connectionMethodKey:method,grantKind:"organization",oauthClient:{clientId:"fixture-client",clientSecret:"fixture-secret"}},actor);
+    // Saving the client-registration reference uses the normal PATCH lifecycle;
+    // API-backed Sheets must never enter the old local robot's link allowlist.
+    const saved=await service.updateConnection(connected.connectionId,{name:`${slug} API registration`});
+    expect(saved.config?.connectionMethodKey).toBe(method);
+    const allowedAgent=await createAgent(db,company.id);
+    await db.insert(toolConnectionInstalls).values({companyId:company.id,connectionId:connected.connectionId,targetType:"agent",targetId:allowedAgent.id});
+    const redirectUri="https://paperclip.example/api/tools/oauth/callback",started=await service.startOAuth(company.id,connected.connectionId,{redirectUri,actor});
+    const authorization=new URL(started.authorizationUrl),requested=authorization.searchParams.get("scope")!.split(" ");
+    if(slug!=="google-workspace-search")expect(requested.every(scope=>!scope.includes("gmail"))).toBe(true);
+    const provider=vi.spyOn(globalThis,"fetch").mockImplementation(async url=>{
+      if(String(url)==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fixture-google-access",refresh_token:"fixture-google-refresh",expires_in:3600,token_type:"Bearer",scope:scopes.map(s=>`https://www.googleapis.com/auth/${s}`).join(" ")});
+      expect(String(url)).toContain("/calendar/v3/users/me/calendarList");return Response.json({items:[]});
+    });
+    const completed=await service.completeOAuthCallback({state:authorization.searchParams.get("state")!,code:"fixture-code",redirectUri,actor});
+    const installs=await db.select().from(toolConnectionInstalls).where(eq(toolConnectionInstalls.connectionId,connected.connectionId));
+    expect(installs.map(i=>[i.targetType,i.targetId])).toEqual([["agent",allowedAgent.id]]);
+    expect(completed.connection.status).toBe("active");expect(completed.catalog.length).toBeGreaterThan(0);expect(completed.catalog.every(entry=>entry.toolName.startsWith(prefix))).toBe(true);
+    expect(provider.mock.calls.some(([url])=>String(url).includes("gmail.googleapis.com"))).toBe(false);
+  });
+
+  it("connects standard Google APIs with offline OAuth and publishes only actual consent without MCP discovery", async () => {
+    const company = await createCompany(db);
+    const userId = `workspace-api-${randomUUID()}`;
+    await grantBoardUser(db, company.id, userId, [], "owner");
+    const actor = { actorType: "user" as const, actorId: userId };
+    const service = createTestToolAccessService(db);
+    const connected = await service.connectGalleryApp(company.id, {
+      galleryKey: "google-workspace", connectionMethodKey: "customer-workspace-api", grantKind: "user",
+      oauthClient: { clientId: "fixture-api-client", clientSecret: "fixture-api-secret" },
+    }, actor);
+    expect(connected.connection.transport).toBe("rest_api");
+    const redirectUri = "https://paperclip.example.test/api/tools/oauth/callback";
+    const started = await service.startOAuth(company.id, connected.connectionId, {
+      redirectUri, actor, workspaceServices: { drive: "read" },
+    });
+    const authorization = new URL(started.authorizationUrl);
+    expect(authorization.origin).toBe("https://accounts.google.com");
+    expect(authorization.searchParams.get("access_type")).toBe("offline");
+    expect(authorization.searchParams.get("scope")?.split(" ")).toEqual([
+      "https://www.googleapis.com/auth/documents.readonly", "https://www.googleapis.com/auth/drive.readonly",
+    ]);
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      // Docs-only consent has no harmless document-free read endpoint. Its
+      // API availability remains unverified until a permitted document read.
+      if (String(url) === "https://docs.googleapis.com/v1/documents/fixture-doc?includeTabsContent=true") {
+        return Response.json({ documentId: "fixture-doc", title: "Synthetic document", revisionId: "revision-1" });
+      }
+      expect(String(url)).toBe("https://oauth2.googleapis.com/token");
+      return Response.json({ access_token: "fixture-api-access", refresh_token: "fixture-api-refresh",
+        expires_in: 3600, token_type: "Bearer", scope: "https://www.googleapis.com/auth/documents.readonly" });
+    });
+    const completed = await service.completeOAuthCallback({
+      state: authorization.searchParams.get("state")!, code: "fixture-code", redirectUri, actor,
+    });
+    expect(completed.connection.status).toBe("active");
+    expect(completed.catalog.map(entry => entry.toolName)).toEqual(["docs__read_doc"]);
+    expect(provider).toHaveBeenCalledTimes(1);
+    const grants = await db.select().from(connectionGrants).where(eq(connectionGrants.connectionId, connected.connectionId));
+    const grant = grants.find(grant => grant.subjectUserId === userId)!;
+    expect(grant.providerTenant?.oauth?.scopes).toEqual(["https://www.googleapis.com/auth/documents.readonly"]);
+    expect(JSON.stringify(completed)).not.toContain("fixture-api-refresh");
+    const agent = await createAgent(db, company.id);
+    await service.finishGalleryAppConnection(company.id, connected.connectionId, {
+      enabledCatalogEntryIds: completed.catalog.map(entry => entry.id), askFirstCatalogEntryIds: [], access: { agentIds: [agent.id] },
+    }, actor);
+    const [run] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id,
+      responsibleUserId: userId, invocationSource: "on_demand", status: "running", contextSnapshot: {} }).returning();
+    const gateway = createToolGatewayService(db, { toolActionSigningSecret: "test-secret", oauthGrantRefresher: service.refreshOAuthGrantCredentials });
+    const session = await gateway.createSession({ companyId: company.id, agentId: agent.id, runId: run.id });
+    const tools = await gateway.listToolsForSession(session.token);
+    const docs = tools.find(tool => tool.upstreamToolName === "docs__read_doc")!;
+    expect(docs).toBeDefined();
+    expect(tools.some(tool => tool.upstreamToolName === "docs__update_doc")).toBe(false);
+    await expect(gateway.executeTool({ sessionToken: session.token, tool: docs.name, parameters: { documentId: "fixture-doc" } }))
+      .resolves.toMatchObject({ status: "completed" });
+    expect(provider).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -6015,6 +6115,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       nonPilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "customer-read-oauth",
       "customer-draft-oauth",
       "customer-archive-oauth",
@@ -6036,6 +6137,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       pilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "paperclip-read",
       "customer-read-oauth",
       "customer-draft-oauth",
@@ -6063,6 +6165,7 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(
       archivePilotGmail.methods.map((method: { key: string }) => method.key),
     ).toEqual([
+      "customer-workspace-api",
       "customer-read-oauth",
       "customer-draft-oauth",
       "customer-archive-oauth",
@@ -9201,6 +9304,16 @@ describeEmbeddedPostgres("tool access service", () => {
       const doc = (await fixture.gateway.listToolsForSession(fixture.session.token)).find((tool) => tool.upstreamToolName === "docs__read_doc")!;
       expect(doc).toBeTruthy();
       await expect(fixture.gateway.executeTool({ sessionToken: fixture.session.token, tool: doc.name, parameters: {} })).resolves.toMatchObject({ status: "completed" });
+      expect(fixture.calls).toEqual(["read_doc"]);
+    });
+
+    it("blocks cached Google reads immediately when the agent role loses connection access",async()=>{
+      const fixture=await connectWorkspace("customer");
+      const tool=(await fixture.gateway.listToolsForSession(fixture.session.token)).find(t=>t.upstreamToolName==="docs__read_doc")!;
+      const input={sessionToken:fixture.session.token,tool:tool.name,parameters:{},idempotencyKey:"google-role-cache-test"};
+      await expect(fixture.gateway.executeTool(input)).resolves.toMatchObject({status:"completed"});
+      await db.insert(toolPolicies).values({companyId:fixture.company.id,name:"Google role removed",policyType:"block",priority:0,enabled:true,selectors:{connectionId:fixture.connected.connectionId,agentIds:[fixture.agent.id]}});
+      await expect(fixture.gateway.executeTool(input)).rejects.toMatchObject({status:403});
       expect(fixture.calls).toEqual(["read_doc"]);
     });
 
@@ -19594,6 +19707,8 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(memberRes.body.connections).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ id: otherDraft.id })]),
     );
+    // The member's list is incomplete, and the response says so.
+    expect(memberRes.body.hiddenCount).toBe(1);
 
     const ownerApp = createRouteApp(
       db,
@@ -19609,6 +19724,7 @@ describeEmbeddedPostgres("tool access service", () => {
         expect.objectContaining({ id: activeConnection.id }),
       ]),
     );
+    expect(ownerRes.body.hiddenCount).toBe(0);
   });
 
   it("keeps direct profile and policy mutation routes viewer-safe", async () => {
@@ -20962,6 +21078,40 @@ describeEmbeddedPostgres("tool access service", () => {
         lastHealthAt: new Date(0),
       })
       .returning();
+    const [voiceApplication] = await db
+      .insert(toolApplications)
+      .values({
+        companyId: company.id,
+        applicationKey: `chat:speko:${randomUUID()}`,
+        name: "Speko voice",
+        type: "chat",
+        status: "active",
+        metadata: { sourceTemplateKey: "speko", purpose: "channel" },
+      })
+      .returning();
+    const [voiceConnection] = await db
+      .insert(toolConnections)
+      .values({
+        companyId: company.id,
+        applicationId: voiceApplication!.id,
+        name: "Speko agent",
+        uid: `chat-speko-${randomUUID()}`,
+        connectionKind: "managed",
+        connectionPurpose: "channel",
+        ownership: "customer",
+        transport: "voice",
+        authKind: "api_key",
+        credentialPolicy: "shared",
+        status: "active",
+        enabled: true,
+        config: { provider: "speko" },
+        transportConfig: {},
+        healthStatus: "healthy",
+        healthMessage: "Connected; conversation test optional",
+        healthCheckedAt: new Date(0),
+        lastHealthAt: new Date(0),
+      })
+      .returning();
     const [pluginApplication] = await db.insert(toolApplications).values({
       companyId: company.id,
       applicationKey: `paperclip_plugin:fixture-${randomUUID()}`,
@@ -20992,7 +21142,10 @@ describeEmbeddedPostgres("tool access service", () => {
       status: "active",
     }));
 
-    const sweep = await service.sweepConnectionHealth({ staleAfterMs: 0, limit: 1 });
+    const scheduledDeadlines = await service.scheduledHealth.load(company.id);
+    expect(scheduledDeadlines.map((deadline) => deadline.id)).toEqual([connection.id]);
+
+    const sweep = await service.sweepConnectionHealth({ staleAfterMs: 0, limit: 5 });
     const [updatedConnection] = await db
       .select()
       .from(toolConnections)
@@ -21001,6 +21154,10 @@ describeEmbeddedPostgres("tool access service", () => {
       .select()
       .from(toolConnections)
       .where(eq(toolConnections.id, chatConnection!.id));
+    const [untouchedVoiceConnection] = await db
+      .select()
+      .from(toolConnections)
+      .where(eq(toolConnections.id, voiceConnection!.id));
 
     const [untouchedPlugin] = await db.select().from(toolConnections)
       .where(eq(toolConnections.id, pluginConnection!.id));
@@ -21024,6 +21181,213 @@ describeEmbeddedPostgres("tool access service", () => {
       healthCheckedAt: new Date(0),
       lastHealthAt: new Date(0),
     });
+    expect(untouchedVoiceConnection).toMatchObject({
+      healthStatus: "healthy",
+      healthMessage: "Connected; conversation test optional",
+      lastError: null,
+      healthCheckedAt: new Date(0),
+      lastHealthAt: new Date(0),
+    });
+  });
+
+  it("repairs active Speko voice connections falsely marked unsupported by the old health sweep without clearing real errors", async () => {
+    const company = await createCompany(db);
+    const service = createTestToolAccessService(db);
+    const [agent] = await db.insert(agents).values({
+      companyId: company.id,
+      name: "Speko Voice Agent",
+      role: "general",
+      adapterType: "claude_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+    }).returning();
+    const [voiceApplication] = await db.insert(toolApplications).values({
+      companyId: company.id,
+      applicationKey: `chat:speko:${randomUUID()}`,
+      name: "Speko voice",
+      type: "chat",
+      status: "active",
+      metadata: { sourceTemplateKey: "speko", purpose: "channel" },
+    }).returning();
+    const [corruptedVoice] = await db.insert(toolConnections).values({
+      companyId: company.id,
+      applicationId: voiceApplication!.id,
+      name: "Speko corrupted by old sweep",
+      uid: `chat-speko-${randomUUID()}`,
+      connectionKind: "managed",
+      connectionPurpose: "channel",
+      ownership: "customer",
+      transport: "voice",
+      authKind: "api_key",
+      credentialPolicy: "shared",
+      status: "active",
+      enabled: true,
+      config: { provider: "speko" },
+      transportConfig: {},
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      healthCheckedAt: new Date(0),
+      lastHealthAt: new Date(0),
+    }).returning();
+    await db.insert(chatEndpoints).values({
+      companyId: company.id,
+      connectionId: corruptedVoice!.id,
+      provider: "speko",
+      publicId: `speko-${randomUUID()}`,
+      status: "active",
+      assignedAgentId: agent!.id,
+      healthMessage: "Connected; conversation test optional",
+    });
+    const [realErrorVoice] = await db.insert(toolConnections).values({
+      companyId: company.id,
+      applicationId: voiceApplication!.id,
+      name: "Speko real error",
+      uid: `chat-speko-${randomUUID()}`,
+      connectionKind: "managed",
+      connectionPurpose: "channel",
+      ownership: "customer",
+      transport: "voice",
+      authKind: "api_key",
+      credentialPolicy: "shared",
+      status: "active",
+      enabled: true,
+      config: { provider: "speko" },
+      transportConfig: {},
+      healthStatus: "error",
+      healthMessage: "Speko API key rejected",
+      lastError: "Speko API key rejected",
+      healthCheckedAt: new Date(0),
+      lastHealthAt: new Date(0),
+    }).returning();
+    await db.insert(chatEndpoints).values({
+      companyId: company.id,
+      connectionId: realErrorVoice!.id,
+      provider: "speko",
+      publicId: `speko-${randomUUID()}`,
+      status: "active",
+      assignedAgentId: agent!.id,
+      healthMessage: "Speko API key rejected",
+      lastError: "Speko API key rejected",
+    });
+    const [endpointErrorVoice] = await db.insert(toolConnections).values({
+      companyId: company.id,
+      applicationId: voiceApplication!.id,
+      name: "Speko endpoint error",
+      uid: `chat-speko-${randomUUID()}`,
+      connectionKind: "managed",
+      connectionPurpose: "channel",
+      ownership: "customer",
+      transport: "voice",
+      authKind: "api_key",
+      credentialPolicy: "shared",
+      status: "active",
+      enabled: true,
+      config: { provider: "speko" },
+      transportConfig: {},
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      healthCheckedAt: new Date(0),
+      lastHealthAt: new Date(0),
+    }).returning();
+    await db.insert(chatEndpoints).values({
+      companyId: company.id,
+      connectionId: endpointErrorVoice!.id,
+      provider: "speko",
+      publicId: `speko-${randomUUID()}`,
+      status: "active",
+      assignedAgentId: agent!.id,
+      healthMessage: "Speko webhook failed",
+      lastError: "Speko webhook failed",
+    });
+
+    // Scheduled load repairs only the false unsupported-transport error and returns no voice deadlines.
+    expect(await service.scheduledHealth.load(company.id)).toEqual([]);
+    const [repaired] = await db.select().from(toolConnections).where(eq(toolConnections.id, corruptedVoice!.id));
+    expect(repaired).toMatchObject({
+      healthStatus: "healthy",
+      healthMessage: "Connected; conversation test optional",
+      lastError: null,
+    });
+    const [preservedRealError] = await db.select().from(toolConnections).where(eq(toolConnections.id, realErrorVoice!.id));
+    expect(preservedRealError).toMatchObject({
+      healthStatus: "error",
+      healthMessage: "Speko API key rejected",
+      lastError: "Speko API key rejected",
+    });
+    const [preservedEndpointError] = await db.select().from(toolConnections).where(eq(toolConnections.id, endpointErrorVoice!.id));
+    expect(preservedEndpointError).toMatchObject({
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+    });
+
+    // sweepConnectionHealth also repairs corrupted active Speko voice connections without probing them.
+    await db.update(toolConnections).set({
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+    }).where(eq(toolConnections.id, corruptedVoice!.id));
+    expect(await service.sweepConnectionHealth({ staleAfterMs: 0, limit: 5 })).toMatchObject({ checked: 0, healthy: 0, failed: 0 });
+    const [repairedBySweep] = await db.select().from(toolConnections).where(eq(toolConnections.id, corruptedVoice!.id));
+    expect(repairedBySweep).toMatchObject({
+      healthStatus: "healthy",
+      healthMessage: "Connected; conversation test optional",
+      lastError: null,
+    });
+
+    // Manual health check on a voice connection also self-heals instead of throwing 422.
+    await db.update(toolConnections).set({
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+    }).where(eq(toolConnections.id, corruptedVoice!.id));
+    const manual = await service.checkHealth(corruptedVoice!.id);
+    expect(manual.connection).toMatchObject({
+      healthStatus: "healthy",
+      healthMessage: "Connected; conversation test optional",
+      lastError: null,
+    });
+
+    // Multi-batch repair drains beyond a single batch size.
+    const [secondCorruptedVoice] = await db.insert(toolConnections).values({
+      companyId: company.id,
+      applicationId: voiceApplication!.id,
+      name: "Speko second corrupted",
+      uid: `chat-speko-${randomUUID()}`,
+      connectionKind: "managed",
+      connectionPurpose: "channel",
+      ownership: "customer",
+      transport: "voice",
+      authKind: "api_key",
+      credentialPolicy: "shared",
+      status: "active",
+      enabled: true,
+      config: { provider: "speko" },
+      transportConfig: {},
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      healthCheckedAt: new Date(0),
+      lastHealthAt: new Date(0),
+    }).returning();
+    await db.insert(chatEndpoints).values({
+      companyId: company.id,
+      connectionId: secondCorruptedVoice!.id,
+      provider: "speko",
+      publicId: `speko-${randomUUID()}`,
+      status: "active",
+      assignedAgentId: agent!.id,
+      healthMessage: "Connected",
+    });
+    await db.update(toolConnections).set({
+      healthStatus: "error",
+      healthMessage: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+      lastError: UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE,
+    }).where(eq(toolConnections.id, corruptedVoice!.id));
+    expect(await repairUnsupportedVoiceConnectionHealth(db, { companyId: company.id, batchSize: 1 })).toBe(2);
+    const [repairedSecond] = await db.select().from(toolConnections).where(eq(toolConnections.id, secondCorruptedVoice!.id));
+    expect(repairedSecond).toMatchObject({ healthStatus: "healthy", healthMessage: "Connected", lastError: null });
   });
 
   it("enriches listConnections with lastUsedAt from the most recent tool-call event", async () => {

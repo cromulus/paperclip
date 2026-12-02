@@ -21,6 +21,10 @@ describe("Google Workspace setup links and copy", () => {
     expect(method("customer-workspace-oauth").consoleLinks?.docs).toBe(OAUTH_CLIENT_GUIDE);
   });
 
+  it("links API setup only from the customer-owned native method", () => {
+    expect(method("customer-workspace-api").consoleLinks?.docs).toBe("https://developers.google.com/workspace/guides/enable-apis");
+  });
+
   it("does not mention MCP in user-facing method text", () => {
     for (const entry of app.methods) {
       for (const text of [entry.label, entry.whenToUse, entry.guidanceMd, ...(entry.warnings ?? [])]) {

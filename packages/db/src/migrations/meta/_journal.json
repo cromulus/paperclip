@@ -3571,6 +3571,20 @@
       "when": 1795642872143,
       "tag": "0511_eager_toad",
       "breakpoints": true
+    },
+    {
+      "idx": 512,
+      "version": "7",
+      "when": 1796156468833,
+      "tag": "0512_groovy_lady_bullseye",
+      "breakpoints": true
+    },
+    {
+      "idx": 513,
+      "version": "7",
+      "when": 1796156485285,
+      "tag": "0513_lush_lifeguard",
+      "breakpoints": true
     }
   ]
 }

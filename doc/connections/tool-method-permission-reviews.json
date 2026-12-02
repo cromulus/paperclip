@@ -3011,6 +3011,224 @@
       "reviewedAt": "2026-11-18",
       "liveProof": "2026-11-18 spike in the Paperclip dev AWS account (doc/plans/2026-11-17-aws-connector-and-minted-credentials.md, Spike findings): a Paperclip-signed connection token assumed its role, another connection's token was denied, the bearer exchange and tools/list passed, and run_script read and wrote. A read-only session read and AWS refused its write. Both access-key paths obtained a bearer. The production connector path itself is not yet live-tested.",
       "keyPermissions": "Use a dedicated IAM user for this connection. It needs AWSMCPSignInOAuthAccessPolicy, sts:GetFederationToken, and the permissions agents should have; Paperclip cannot raise them."
+    },
+    {
+      "app": "google-workspace",
+      "method": "customer-workspace-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/documents.readonly",
+        "https://www.googleapis.com/auth/documents",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events.freebusy",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
+      "supportedActions": "Bounded Gmail search/read and draft creation, Calendar event reads and edits, Drive file reads/create/copy, and revision-guarded Google Docs text edits. No mail sending. Select service scopes before consent; only actual returned consent enables tools.",
+      "evidence": [
+        "https://developers.google.com/identity/protocols/oauth2/web-server",
+        "https://developers.google.com/workspace/gmail/api/auth/scopes",
+        "https://developers.google.com/workspace/drive/api/guides/api-specific-auth",
+        "https://developers.google.com/workspace/calendar/api/auth",
+        "https://developers.google.com/workspace/docs/api/auth"
+      ],
+      "reviewedAt": "2026-11-24"
+    },
+    {
+      "app": "gmail",
+      "method": "customer-workspace-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.compose"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed service-specific native API operations; Gmail never sends mail.",
+      "evidence": [
+        "https://developers.google.com/identity/protocols/oauth2/web-server"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "pending-user-consent"
+    },
+    {
+      "app": "google-calendar",
+      "method": "customer-workspace-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed service-specific native API operations; Gmail never sends mail.",
+      "evidence": [
+        "https://developers.google.com/identity/protocols/oauth2/web-server"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "pending-user-consent"
+    },
+    {
+      "app": "google-drive",
+      "method": "customer-workspace-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed service-specific native API operations; Gmail never sends mail.",
+      "evidence": [
+        "https://developers.google.com/identity/protocols/oauth2/web-server"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "pending-user-consent"
+    },
+    {
+      "app": "google-docs",
+      "method": "customer-workspace-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/documents"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed service-specific native API operations; Gmail never sends mail.",
+      "evidence": [
+        "https://developers.google.com/identity/protocols/oauth2/web-server"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "pending-user-consent"
+    },
+    {
+      "app": "google-meet",
+      "method": "native-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/meetings.space.readonly"
+      ],
+      "capability": "read",
+      "supportedActions": "Read conference records, participants, transcript entries and recording references. No recording or transcription is started.",
+      "evidence": [
+        "https://developers.google.com/workspace/meet/api/guides/overview"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-routes",
+      "method": "native-api",
+      "auth": "api_key",
+      "policy": "explicit",
+      "requestedScopes": [],
+      "capability": "read",
+      "supportedActions": "Bounded service queries only; no mailbox access. API keys must be restricted to this API.",
+      "evidence": [
+        "https://developers.google.com/maps/documentation/routes"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-places",
+      "method": "native-api",
+      "auth": "api_key",
+      "policy": "explicit",
+      "requestedScopes": [],
+      "capability": "read",
+      "supportedActions": "Bounded service queries only; no mailbox access. API keys must be restricted to this API.",
+      "evidence": [
+        "https://developers.google.com/maps/documentation/places/web-service/overview"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-translate",
+      "method": "native-api",
+      "auth": "api_key",
+      "policy": "explicit",
+      "requestedScopes": [],
+      "capability": "read",
+      "supportedActions": "Bounded service queries only; no mailbox access. API keys must be restricted to this API.",
+      "evidence": [
+        "https://cloud.google.com/translate/docs/reference/rest/v2/translate"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-workspace-search",
+      "method": "native-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/calendar.events.readonly"
+      ],
+      "capability": "read",
+      "supportedActions": "Bounded read-only search of separately consented Gmail, Drive and Calendar. Partial failures remain explicit.",
+      "evidence": [
+        "https://developers.google.com/workspace/guides/enable-apis"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-people",
+      "method": "native-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/contacts.readonly"
+      ],
+      "capability": "read",
+      "supportedActions": "Typed contact search, bounded cell reads/literal writes, or presentation reads/create/revision-bound template edits as appropriate to this service. No Gmail tools.",
+      "evidence": [
+        "https://developers.google.com/people/v1/contacts"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-sheets",
+      "method": "native-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/spreadsheets"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed contact search, bounded cell reads/literal writes, or presentation reads/create/revision-bound template edits as appropriate to this service. No Gmail tools.",
+      "evidence": [
+        "https://developers.google.com/workspace/sheets/api/reference/rest"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
+    },
+    {
+      "app": "google-slides",
+      "method": "native-api",
+      "auth": "oauth",
+      "policy": "explicit",
+      "requestedScopes": [
+        "https://www.googleapis.com/auth/presentations"
+      ],
+      "capability": "write",
+      "supportedActions": "Typed contact search, bounded cell reads/literal writes, or presentation reads/create/revision-bound template edits as appropriate to this service. No Gmail tools.",
+      "evidence": [
+        "https://developers.google.com/workspace/slides/api/reference/rest"
+      ],
+      "reviewedAt": "2026-11-27",
+      "liveProof": "not-run"
     }
   ]
 }

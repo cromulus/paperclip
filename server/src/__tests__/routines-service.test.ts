@@ -180,7 +180,9 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
     });
 
     const svc = routineService(db, {
-      runtimeEnv: opts?.runtimeEnv,
+      runtimeEnv: opts?.runtimeEnv
+        ? { PAPERCLIP_API_URL: "http://localhost:3100", ...opts.runtimeEnv }
+        : undefined,
       heartbeat: {
         wakeup: async (wakeupAgentId, wakeupOpts) => {
           wakeups.push({ agentId: wakeupAgentId, opts: wakeupOpts });

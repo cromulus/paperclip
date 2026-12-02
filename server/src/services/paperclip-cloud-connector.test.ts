@@ -325,7 +325,7 @@ describe("Paperclip Cloud connector", () => {
     }
     const gmail = appWithPaperclipCloudConnectorAvailability(APP_DEFINITIONS.find((app) => app.slug === "gmail")!, [...GOOGLE_WORKSPACE_CONNECTOR_PROFILE_IDS], true);
     expect(gmail.methods.map((method) => method.key)).toEqual([
-      "paperclip-read", "customer-read-oauth", "paperclip-draft", "customer-draft-oauth", "customer-archive-oauth",
+      "customer-workspace-api", "paperclip-read", "customer-read-oauth", "paperclip-draft", "customer-draft-oauth", "customer-archive-oauth",
     ]);
     const chat = appWithPaperclipCloudConnectorAvailability(APP_DEFINITIONS.find((app) => app.slug === "google-chat")!, [...GOOGLE_WORKSPACE_CONNECTOR_PROFILE_IDS], true);
     expect(chat.ownershipAvailability?.platform_shared).toBe(false);
@@ -336,11 +336,14 @@ describe("Paperclip Cloud connector", () => {
     const asana = APP_DEFINITIONS.find((app) => app.methods.some((method) => method.connectorProfile === "asana.mcp"))!;
     const advertised = [...GOOGLE_WORKSPACE_CONNECTOR_PROFILE_IDS, "asana.mcp"];
     const cloud = appWithPaperclipCloudConnectorAvailability(workspace, advertised, true);
-    expect(cloud.methods.map((method) => method.key)).toEqual(["paperclip-workspace", "customer-workspace-oauth"]);
+    expect(cloud.methods.map((method) => method.key)).toEqual(["customer-workspace-api", "paperclip-workspace", "customer-workspace-oauth"]);
     expect(cloud.ownershipAvailability?.platform_shared).toBe(true);
     const selfHosted = appWithPaperclipCloudConnectorAvailability(workspace, advertised, false);
-    expect(selfHosted.methods.map((method) => method.key)).toEqual(["customer-workspace-oauth"]);
+    expect(selfHosted.methods.map((method) => method.key)).toEqual(["customer-workspace-api", "customer-workspace-oauth"]);
     expect(selfHosted.ownershipAvailability?.platform_shared).toBe(false);
+    const native = selfHosted.methods.find((method) => method.key === "customer-workspace-api")!;
+    expect(native.transport).toBe("rest_api");
+    expect(native.oauthStrategy).not.toBe("paperclip_cloud_connector");
     expect(appWithPaperclipCloudConnectorAvailability(asana, advertised, false).methods)
       .toEqual(appWithPaperclipCloudConnectorAvailability(asana, advertised, true).methods);
   });

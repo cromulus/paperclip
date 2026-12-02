@@ -4,7 +4,7 @@ import type { AppDefinition, ConnectionMethodDef, FieldDef } from "./types/app-d
 import type { ToolConnectionOwnership } from "./types/tool-access.js";
 
 export const CONNECTABLE_APP_SLUGS = new Set([
-  "anthropic", "openai", "openrouter", "xai", "google", "bedrock",
+  "anthropic", "openai", "openrouter", "xai", "antigravity", "bedrock",
   "responses-api", "messages-api", "chat-completions-api", "local",
   "agentmail",
   "browser-use-cloud",
@@ -39,6 +39,10 @@ export const CONNECTABLE_APP_SLUGS = new Set([
   "google-people",
   "google-workspace-search",
   "google-workspace",
+  "google-meet",
+  "google-routes",
+  "google-places",
+  "google-translate",
   "github",
   "github-code-review-bot",
   "github-copilot",

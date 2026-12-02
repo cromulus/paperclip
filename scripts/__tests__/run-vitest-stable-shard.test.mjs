@@ -813,7 +813,7 @@ test("default chat isolation leaves explicit groups and shared databases unchang
 });
 
 for (const [label, modeArgs, lane] of [
-  ["general-server-native-runner", ["--mode", "general", "--group", "general-server-native-runner"], "general"],
+  ["general-server-native-runner", ["--mode", "general", "--group", "general-server-native-runner"], "native"],
   ["general-server-without-chat-or-native-runner", ["--mode", "general", "--group", "general-server-without-chat-or-native-runner", "--shard-index", "0", "--shard-count", "12"], "general"],
   ["general-chat", ["--mode", "general", "--group", "general-chat", "--shard-index", "0", "--shard-count", "2"], "general"],
   ["serialized", ["--mode", "serialized", "--shard-index", "4", "--shard-count", "9"], "serialized"],
@@ -824,6 +824,9 @@ for (const [label, modeArgs, lane] of [
   const fakePnpm = path.join(directory, "pnpm");
   writeFileSync(fakePnpm, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(process.argv.slice(2)));\n`);
   chmodSync(fakePnpm, 0o755);
+  const fakeCargo = path.join(directory, "cargo");
+  writeFileSync(fakeCargo, "#!/usr/bin/env node\nprocess.exit(0);\n");
+  chmodSync(fakeCargo, 0o755);
   try {
     for (const [databaseEnv, workers] of [
       [{}, parallelWorkers],
@@ -849,6 +852,39 @@ for (const [label, modeArgs, lane] of [
       if (workers > 1) assert.ok(args.includes("--pool=forks") && args.includes("--isolate"));
       if (label === "general-server-native-runner") {
         for (const file of [restartRecoverySuitePath, ...restartWaitSuites]) assert.ok(args.includes(file));
+      }
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("native fixtures finish before parallel workers and build failure stops the test lane", { skip: process.platform === "win32" }, () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "native-fixture-preflight-"));
+  const receipt = path.join(directory, "events.jsonl");
+  try {
+    for (const [ci, buildExit, profiles] of [["1", 0, ["release"]], ["", 0, ["release", "dev"]], ["1", 7, ["release"]]]) {
+      writeFileSync(receipt, "");
+      for (const command of ["cargo", "pnpm"]) {
+        const executable = path.join(directory, command);
+        writeFileSync(executable, `#!/usr/bin/env node\nsetImmediate(() => { require('node:fs').appendFileSync(${JSON.stringify(receipt)}, JSON.stringify({command:${JSON.stringify(command)},args:process.argv.slice(2),cwd:process.cwd()}) + '\\n'); process.exit(${command === "cargo" ? buildExit : 0}); });\n`);
+        chmodSync(executable, 0o755);
+      }
+      const result = spawnSync(process.execPath, [script, "--mode", "general", "--group", "general-server-native-runner"], {
+        cwd: repoRoot, encoding: "utf8", env: workflowEnv({ CI: ci,
+          PATH: `${directory}${path.delimiter}${process.env.PATH}`, PAPERCLIP_CI_PROFILE: "false", PAPERCLIP_TEST_POSTGRES_SHARED: "0" }),
+      });
+      const events = readFileSync(receipt, "utf8").trim().split("\n").map(JSON.parse);
+      assert.deepEqual(events.map(event => event.command), [...profiles.map(() => "cargo"), ...(buildExit ? [] : ["pnpm"])]);
+      for (const [index, profile] of profiles.entries()) {
+        assert.deepEqual(events[index].args, ["build", "--locked", "--profile", profile, "--manifest-path", "runner/Cargo.toml",
+          "-p", "paperclip-runner-core", "--bins", "--example", "recovery-fixture"]);
+        assert.equal(events[index].cwd, runnerRoot);
+      }
+      if (buildExit) {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Native Runner fixture build failed \(7\)/);
+      } else {
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.ok(events.at(-1).args.includes(dotRunnerSuitePath), "the real integration suite remains selected");
       }
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }

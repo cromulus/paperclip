@@ -337,6 +337,7 @@ export const queryKeys = {
       ["issues", companyId, "onboarding-first-task"] as const,
     starPromptDone: (companyId: string) =>
       ["issues", companyId, "star-prompt-done"] as const,
+    dashboardRecent: (companyId: string) => ["issues", companyId, "dashboard-recent"] as const,
     mentionPool: (companyId: string) =>
       ["issues", companyId, "mention-pool"] as const,
     search: (
@@ -729,6 +730,7 @@ export const queryKeys = {
     ) => ["company-search", companyId, q, scope, limit, offset] as const,
   },
   dashboard: (companyId: string) => ["dashboard", companyId] as const,
+  dashboardIssueActivity: (companyId: string) => ["dashboard", companyId, "issue-activity"] as const,
   attention: (companyId: string) => ["attention", companyId] as const,
   decisions: {
     list: (companyId: string, status?: string) =>

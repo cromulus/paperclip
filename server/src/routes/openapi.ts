@@ -1,3 +1,4 @@
+import { googlePushSetupSchema } from "../services/connectors/google-workspace-api/push-schema.js";
 import { createAgentSetupProgressSchema, setAgentSetupChecklistSchema, updateAgentSetupItemSchema, finishAgentSetupSchema } from "@paperclipai/shared";
 import { catalogTeamInstallSchema, catalogTeamPreviewSchema, updateWorkspacePreferenceSchema, issueDocumentBatchQuerySchema } from "@paperclipai/shared";
 import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestationSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
@@ -1480,6 +1481,7 @@ const mcpSkillsBoardOperations = [
 ] as const;
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  "POST /api/tool-connections/{connectionId}/google-push",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -1517,7 +1519,6 @@ const BOARD_ONLY_OPERATIONS = new Set([
   // Cancelling a question is board-only (routes/issues.ts rejects agent actors). Withdraw is not listed here: its
   // route admits the card's creator agent and the task's assignee, so agents withdraw their own pending card there.
   "POST /api/issues/{id}/interactions/{interactionId}/cancel",
-  "POST /api/issues/{id}/retry",
   "GET /api/companies/{companyId}/prompt-injection-prevention",
   "PUT /api/companies/{companyId}/prompt-injection-prevention",
   "GET /api/companies/{companyId}/prompt-injection-prevention/models",
@@ -1657,6 +1658,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/issues/{id}/tree-holds",
   "GET /api/issues/{id}/tree-holds/{holdId}",
   "POST /api/issues/{id}/tree-holds/{holdId}/release",
+  // Headless identity enrollment and policy configuration are board-only.
+  "POST /api/companies/{companyId}/agents/connect",
+  "PATCH /api/companies/{companyId}/agent-identity-policy",
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
@@ -1858,7 +1862,8 @@ function applyDocumentFixups(document: any): any {
     for (const [method, operation] of Object.entries(
       pathItem as Record<string, any>,
     )) {
-      const authLevel = operation["x-paperclip-connection-management"] ? "authenticated" : resolveOperationAuthLevel(method, path);
+      const authLevel = operation["x-paperclip-connection-management"] && !BOARD_ONLY_OPERATIONS.has(operationKey(method, path))
+        ? "authenticated" : resolveOperationAuthLevel(method, path);
       if (authLevel === "public") {
         operation.security = [];
       } else if (authLevel === "agent_run") {
@@ -2590,7 +2595,7 @@ registry.registerPath({
   summary: "Create a chat endpoint",
   description:
     "Creates one provider bot endpoint bound permanently to one Paperclip agent. Provider setup and verification happen in later calls. "
-    + "Chat providers need Chat connectors, and GitHub needs GitHub review bots, turned on by an instance admin in Experimental settings at /<prefix>/company/settings/instance/experimental. "
+    + "Experimental chat providers need Chat connectors turned on by an instance admin in Experimental settings at /<prefix>/company/settings/instance/experimental; AgentMail and GitHub are always available. "
     + "While that setting is off, connections_search shows the provider as unavailable and this call is refused; agents cannot change it. Link that page as [Experimental settings](/<prefix>/company/settings/instance/experimental) and reply.",
   request: {
     params: z.object({ companyId: z.string().uuid() }),
@@ -4585,10 +4590,10 @@ registry.registerPath({
   method: "post",
   path: "/api/companies/{companyId}/chats/{agentRef}/onboarding/greeting",
   tags: ["issues"],
-  summary: "Start the visible onboarding chat's live welcome",
-  description: "Call after the chat is visible. Requires an existing conversation owned by the caller. Returns started=true when a welcome is queued or already pending, or false when the conversation no longer needs a welcome. Retries failed or timed-out attempts and preserves normal agent admission gates.",
+  summary: "Save the onboarding chat welcome and starting choices",
+  description: "Call after the model is connected and the first agent is runnable. Requires a conversation owned by the caller. Returns started=true when the platform saves the welcome and question card. For a welcome dispatched before this change, returns started=false and the existing run ID if available.",
   request: { params: z.object({ companyId: z.string(), agentRef: z.string() }) },
-  responses: { 200: r.ok(z.object({ started: z.boolean() })), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+  responses: { 200: r.ok(z.object({ started: z.boolean(), runId: z.string().nullable() })), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({
@@ -6706,6 +6711,18 @@ registry.registerPath({
   summary: "Get dashboard data",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/dashboard/issue-activity",
+  tags: ["dashboard"],
+  summary: "Read task activity aggregated into fourteen UTC days",
+  description: "Applies company and task-read access, excludes hidden and harness tasks, and returns counts without task content. Responses are private and not stored by HTTP caches.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.array(z.object({
+    date: z.string(), statusCounts: z.record(z.string(), z.number()), priorityCounts: z.record(z.string(), z.number()),
+  }))), 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({
@@ -11957,7 +11974,7 @@ registerCurrentRoute({
   tags: ["issues"],
   summary: "Request one durable task retry from current input and preserved results",
   body: taskRetrySchema,
-  responses: { 200: r.ok(), 202: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+  responses: { 200: r.ok(), 202: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 429: r.tooManyRequests },
 });
 
 registerCurrentRoute({
@@ -13067,6 +13084,19 @@ registerCurrentRoute({
   path: "/api/tool-connections/{connectionId}/sign-in/cancel",
   tags: ["tool-access"],
   summary: "Remove a connection whose first sign-in was cancelled; a connection that ever signed in is left unchanged",
+});
+
+registerCurrentRoute({
+  "x-paperclip-transport": "rest",
+  "x-paperclip-connection-management": "connections:configure",
+  method: "post",
+  path: "/api/tool-connections/{connectionId}/google-push",
+  tags: ["tool-access"],
+  summary: "Configure Google notifications for a separate Gmail or Calendar API connection",
+  description: "Board-only. Requires connection configuration access and a webhook trigger from the same company. Saves watch settings; live organization consent and provider configuration are required before notifications can be delivered. The returned callback authenticates provider deliveries separately from board or agent credentials.",
+  body: googlePushSetupSchema,
+  responses: { 200: r.ok(z.object({ enabled: z.boolean(), status: z.string(), callbackUrl: z.string().url(), triggerId: z.string().uuid() })),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registerCurrentRoute({
@@ -14452,3 +14482,52 @@ for (const [method, path, summary] of [
     404: r.notFound, 409: r.conflict, 422: r.unprocessable,
   },
 });
+
+for (const [method, path, tag, summary, status] of [
+  ["get", "/api/companies/{companyId}/channels", "headless", "List accessible channels in a company", 200],
+  ["post", "/api/companies/{companyId}/channels", "headless", "Create or update a channel", 201],
+  ["post", "/api/companies/{companyId}/channels/posts", "headless", "Create a channel post or queued task", 201],
+  ["get", "/api/companies/{companyId}/channels/threads", "headless", "List threads and posts in a channel or subtree", 200],
+  ["patch", "/api/issues/{id}/kv-labels", "headless", "Atomically update key-value labels with CAS preconditions", 200],
+  ["get", "/api/companies/{companyId}/schemas", "headless", "List company JSON schemas", 200],
+  ["get", "/api/companies/{companyId}/schemas/{ref}", "headless", "Get a versioned company JSON schema", 200],
+  ["post", "/api/companies/{companyId}/schemas", "headless", "Create an immutable versioned JSON schema", 201],
+  ["post", "/api/companies/{companyId}/issues/batch", "headless", "Create a topological DAG batch of tasks", 201],
+  ["post", "/api/companies/{companyId}/tasks/claim", "headless", "Atomically claim a ready task from a queue", 200],
+  ["post", "/api/issues/{id}/claim/renew", "headless", "Renew an active fenced task claim lease", 200],
+  ["post", "/api/issues/{id}/claim/release", "headless", "Release an active fenced task claim lease", 200],
+  ["post", "/api/issues/{id}/claim/complete", "headless", "Complete a claimed task with optional structured result", 200],
+  ["post", "/api/issues/{id}/claim/fail", "headless", "Fail or requeue a claimed task", 200],
+  ["post", "/api/issues/{id}/ask", "headless", "Post a question interaction and release claim", 200],
+  ["post", "/api/issues/{id}/confirm", "headless", "Post a confirmation interaction and release claim", 200],
+  ["post", "/api/issues/{id}/approve", "headless", "Approve or answer a pending interaction", 200],
+  ["post", "/api/issues/{id}/reject", "headless", "Reject a pending interaction", 200],
+  ["post", "/api/companies/{companyId}/schedules", "headless", "Schedule a delayed or recurring board post", 201],
+  ["get", "/api/companies/{companyId}/schedules", "headless", "List scheduled board posts", 200],
+  ["delete", "/api/companies/{companyId}/schedules/{id}", "headless", "Cancel a scheduled board post", 200],
+  ["get", "/api/companies/{companyId}/events/wait", "headless", "Wait for the next matching board event", 200],
+  ["get", "/api/companies/{companyId}/events/stream", "headless", "Stream matching board events over SSE", 200],
+  ["get", "/api/companies/resolve-default", "headless", "Resolve or bootstrap the default company", 200],
+  ["get", "/api/whoami", "headless", "Inspect current authenticated board or agent identity", 200],
+  ["post", "/api/companies/{companyId}/agents/connect", "headless", "Create or mint an API key for a headless agent", 201],
+  ["patch", "/api/companies/{companyId}/agent-identity-policy", "headless", "Update company agent identity policy", 200],
+] as const) {
+  registerCurrentRoute({
+    method,
+    path,
+    tags: [tag],
+    summary,
+    responses: {
+      [status]: r.ok(),
+      ...(path === "/api/companies/{companyId}/tasks/claim" || path === "/api/companies/{companyId}/events/wait"
+        ? { 204: { description: "No matching work or event before timeout" } }
+        : {}),
+      400: r.badRequest,
+      401: r.unauthorized,
+      403: r.forbidden,
+      404: r.notFound,
+      409: r.conflict,
+      422: r.unprocessable,
+    },
+  });
+}

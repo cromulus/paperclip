@@ -91,7 +91,7 @@ describe("codex SSH host authentication", () => {
     }
   });
 
-  it.each(["default", "configured", "in_place", "no_config", "observability", "unqualified_observability", "observability_profile", "observability_profile_missing", "observability_profile_symlink", "partial_upload", "partial_upload_in_place", "changed_config", "skill_conflict", "failed_install_retry"])("delivers Codex tools and skills while preserving native SSH authentication (%s)", async mode => {
+  it.each(["default", "public_controller", "configured", "in_place", "no_config", "observability", "unqualified_observability", "observability_profile", "observability_profile_missing", "observability_profile_symlink", "partial_upload", "partial_upload_in_place", "changed_config", "skill_conflict", "failed_install_retry"])("delivers Codex tools and skills while preserving native SSH authentication (%s)", async mode => {
     const root = await mkdtemp(path.join(os.tmpdir(), "paperclip-codex-host-auth-"));
     cleanupDirs.push(root);
     const workspace = path.join(root, "workspace"), remote = path.join(root, "remote-workspace"), userHome = path.join(root, "remote-user");
@@ -126,6 +126,7 @@ exec /bin/cp "$@"
     }
     vi.stubEnv("CODEX_HOME", controller);
     vi.stubEnv("PAPERCLIP_HOME", path.join(root, "paperclip"));
+    vi.stubEnv("PAPERCLIP_API_URL", mode === "public_controller" ? "https://controller.example.test" : "http://127.0.0.1:3100");
     const originalRun = runSshCommand.getMockImplementation()!, originalSync = syncDirectoryToSsh.getMockImplementation()!, originalChild = runChildProcess.getMockImplementation()!;
     const staged: string[] = [], remoteAssets: string[] = [];
     let calls = 0;
@@ -168,10 +169,22 @@ exec /bin/cp "$@"
         }
         if (calls++ === 0) {
           expect(config).toContain(mode === "no_config" ? '[mcp_servers."tools"]' : '[mcp_servers."paperclip-tools"]');
-          expect(config).toContain("fixture-managed-gateway");
+          if (mode === "public_controller") {
+            expect(config).toContain("https://controller.example.test/mcp/gateways/fixture-managed");
+            expect(config).toContain("fixture-managed-gateway");
+            expect(startAdapterExecutionTargetPaperclipBridge).toHaveBeenCalledWith(expect.objectContaining({ mcpRoutes: [] }));
+          } else {
+            expect(config).toContain("http://127.0.0.1:4310/mcp/gateways/fixture-managed");
+            expect(config).toContain("bridge-token");
+            expect(config).not.toContain("fixture-managed-gateway");
+            expect(startAdapterExecutionTargetPaperclipBridge).toHaveBeenCalledWith(expect.objectContaining({
+              mcpRoutes: [{ path: "/mcp/gateways/fixture-managed", headers: { authorization: "Bearer fixture-managed-gateway" } }],
+            }));
+          }
           expect(await readFile(path.join(native, "skills", "review", "SKILL.md"), "utf8")).toContain("Selected review");
           await writeFile(path.join(native, "auth.json"), "fixture-native-refreshed");
         } else {
+          expect(config).not.toContain("bridge-token");
           expect(config).not.toContain("fixture-managed-gateway");
           await expect(stat(path.join(native, "skills", "review"))).rejects.toMatchObject({ code: "ENOENT" });
         }
@@ -184,7 +197,7 @@ exec /bin/cp "$@"
         runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
         config: { engine: "cli", command: "codex", ...(mode.startsWith("observability_profile") ? { extraArgs: ["--profile", "work"] } : {}), env: mode === "configured" ? { CODEX_HOME: native } : {},
           paperclipRuntimeSkills: [{ key: "company/review", runtimeName: "review", source: skill }], paperclipSkillSync: { desiredSkills: ["company/review"] } },
-        context: { paperclipWorkspace: { cwd: workspace, source: "project_primary" }, paperclipManagedMcp: { managedMcpOnly: true, gateways: [{ name: "tools", endpointPath: "/managed-mcp", bearerToken: "fixture-managed-gateway" }] } },
+        context: { paperclipWorkspace: { cwd: workspace, source: "project_primary" }, paperclipManagedMcp: { managedMcpOnly: true, gateways: [{ name: "tools", endpointPath: "/mcp/gateways/fixture-managed", bearerToken: "fixture-managed-gateway" }] } },
         executionTarget: { kind: "remote" as const, transport: "ssh" as const, remoteCwd: remote,
           spec: { useHostAuth: true, host: "127.0.0.1", port: 2222, username: "fixture", remoteCwd: remote, remoteWorkspacePath: remote, privateKey: null, knownHosts: null, strictHostKeyChecking: true },
           workspaceRealization: { mode: ((mode === "in_place" || mode === "partial_upload_in_place") ? "in_place" : "copy") as "in_place" | "copy", authoritativeRoot: remote, pathAliases: [], outboundRestorePaths: [] } }, onLog: async () => {},

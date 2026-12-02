@@ -1,3 +1,4 @@
+import { googlePushService, googlePushSetupSchema } from "../services/connectors/google-workspace-api/push.js";
 import { isCrossSiteOAuthCallbackNavigation, oauthCallbackInterstitialHtml } from "../lib/oauth-browser-return.js";
 import { normalizeOAuthProviderError } from "../services/tool-access/oauth/provider-errors.js";
 import { aiConnectionRouterPluginKey, isSamePaperclipInstance, paperclipPeerFromMcpUrl } from "@paperclipai/shared";
@@ -1083,7 +1084,15 @@ function connectorEnrollmentPrincipal(req: Request): string {
           // the wizard can ask for it rather than losing the draft.
           const code = error instanceof HttpError ? String((error.details as { code?: unknown })?.code ?? "") : "";
           if (code !== "oauth_manual_client_required" && code !== "oauth_manual_client_rebinding_required"
-            && code !== "oauth_instance_client_endpoint_mismatch") throw error;
+            && code !== "oauth_instance_client_endpoint_mismatch") {
+            if (error instanceof HttpError && result.connection.status === "draft") {
+              const details = error.details && typeof error.details === "object" && !Array.isArray(error.details)
+                ? (error.details as Record<string, unknown>)
+                : {};
+              error.details = { ...details, connectionId: result.connectionId };
+            }
+            throw error;
+          }
           const reason = (error as HttpError).details as { reason?: unknown } | undefined;
           result.auth.startUrl = null;
           result.auth.manualClientRequired = true;
@@ -1227,6 +1236,16 @@ function connectorEnrollmentPrincipal(req: Request): string {
       res.json({ ...requiredConnectionUserAction(req, { type: "connection", id: existing.id, companyId: existing.companyId }, result.authorizationUrl, "Authenticate the selected account and consent to the requested provider access."), url: result.authorizationUrl, ...(result.handoff ? { handoff: result.handoff } : {}) });
     },
   );
+
+  router.post("/tool-connections/:connectionId/google-push", validate(googlePushSetupSchema), async (req, res) => {
+    assertBoard(req);
+    const connection = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
+    if (!connection) return;
+    await assertToolConnectionConfigureAccess(req, connection);
+    const result = await googlePushService(db).configure(connection.companyId, connection.id, req.body);
+    await logActivity(db, { companyId: connection.companyId, actorType: "user", actorId: req.actor.userId ?? "board", action: "google_push.configured", entityType: "tool_connection", entityId: connection.id, details: { enabled: result.enabled, triggerId: result.triggerId } });
+    res.json(result);
+  });
 
   router.post("/tools/oauth/:connectionId/start", managementGuard("connections:configure", "POST /tools/oauth/:connectionId/start", { personal: true }), validate(startToolOAuthSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
@@ -1967,7 +1986,16 @@ function connectorEnrollmentPrincipal(req: Request): string {
       }, { mutation: false, readContext: connectionRequestContext(req) })));
       visible = visible.filter((_, index) => allowed[index].allowed);
     }
-    res.json({ connections: visible });
+    if (req.actor.type !== "board") {
+      res.json({ connections: visible });
+      return;
+    }
+    // How many of the company's connections this response leaves out: another
+    // person's draft, or a connector whose plugin is unavailable. A board
+    // reader that must know every source (the session replay privacy check)
+    // treats any hidden row as unknown.
+    const total = await svc.countConnections(companyId);
+    res.json({ connections: visible, hiddenCount: Math.max(0, total - visible.length) });
   });
 
   router.post("/companies/:companyId/tools/connections", managementGuard("connections:configure", "POST /companies/:companyId/tools/connections", { personal: true }), validate(createToolConnectionSchema), async (req, res) => {

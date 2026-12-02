@@ -29,7 +29,7 @@ import {
   SELF_SERVE_MCP_RESEARCH,
 } from "./self-serve-mcp-research.js";
 import { aiConnectionRouterAppDefinition } from "./ai-connection-router.js";
-import { aiConnectionCatalogSlug } from "./ai-provider-routing.js";
+import { aiConnectionCatalogSlug, aiProviderSetupPreset } from "./ai-provider-routing.js";
 import { appDefinitionSchema, appDefinitionsSchema } from "./validators/app-definition.js";
 
 const googleScope = (scope: string) =>
@@ -258,7 +258,7 @@ describe("AppDefinition catalog", () => {
   it("validates all Wave 1 definitions", () =>
     expect(() => appDefinitionsSchema.parse(APP_DEFINITIONS)).not.toThrow());
   it("lists model providers as regular tagged catalog entries", () => {
-    const slugs = ["openai", "anthropic", "openrouter", "xai", "google", "github-copilot", "bedrock", "responses-api", "messages-api", "chat-completions-api", "local"];
+    const slugs = ["openai", "anthropic", "openrouter", "xai", "antigravity", "github-copilot", "bedrock", "responses-api", "messages-api", "chat-completions-api", "local"];
     expect(APP_STORE_DEFINITIONS.filter(app => app.tags?.includes("model-provider")).map(app => app.slug).sort()).toEqual(slugs.sort());
     for (const slug of slugs) {
       const app = APP_STORE_DEFINITIONS.find(app => app.slug === slug)!;
@@ -348,6 +348,30 @@ describe("AppDefinition catalog", () => {
     expect(github.categories).not.toContain("ai");
     expect(github.description).not.toContain("Copilot");
     expect(aiConnectionCatalogSlug("github")).toBe("github-copilot");
+  });
+  it("keys the Antigravity model-provider connector under antigravity with its own logo while preserving google provider storage", () => {
+    const antigravity = getAppStoreDefinition("antigravity")!;
+    expect(antigravity).toBeTruthy();
+    expect(getAppStoreDefinition("google")).toBeNull();
+    expect(antigravity.name).toBe("Antigravity");
+    expect(antigravity.categories).toEqual(["ai"]);
+    expect(antigravity.branding.logoUrl).toBe("/brands/apps/antigravity.svg");
+    expect(antigravity.methods.map((method) => method.key)).toEqual(["ai-subscription", "ai-api_key"]);
+    expect(antigravity.methods[0]).toMatchObject({
+      purpose: "ai",
+      transport: "runtime_auth",
+      ai: { provider: "google", method: "subscription" },
+    });
+    expect(antigravity.methods[1]).toMatchObject({
+      purpose: "ai",
+      transport: "runtime_auth",
+      ai: { provider: "google", method: "api_key" },
+      keyPlacement: { location: "env", name: "GEMINI_API_KEY" },
+    });
+    expect(aiConnectionCatalogSlug("google")).toBe("antigravity");
+    for (const source of ["antigravity", "google", "google-ai"]) {
+      expect(aiProviderSetupPreset(source)).toEqual({ provider: "google", label: "Antigravity" });
+    }
   });
   it("registers the five native chat providers with only required setup credentials", () => {
     const expected = {
@@ -832,10 +856,10 @@ describe("AppDefinition catalog", () => {
     const drive = APP_DEFINITIONS.find((app) => app.slug === "google-drive")!;
     const gmail = APP_DEFINITIONS.find((app) => app.slug === "gmail")!;
     expect(getAvailableConnectionMethod(drive)?.key).toBe(
-      "customer-write-oauth",
+      "customer-workspace-api",
     );
     expect(getAvailableConnectionMethod(gmail)?.key).toBe(
-      "customer-draft-oauth",
+      "customer-workspace-api",
     );
     expect(gmail.methods.filter((method) => method.capabilityProfile?.key === "archive")
       .map((method) => method.key)).toEqual(["paperclip-archive", "customer-archive-oauth"]);
@@ -845,7 +869,7 @@ describe("AppDefinition catalog", () => {
           candidate.ownershipModes.includes("customer"),
         ),
       )?.key,
-    ).toBe("customer-write-oauth");
+    ).toBe("customer-workspace-api");
     expect(
       getRecommendedConnectionMethod(
         gmail.methods.filter((candidate) =>
@@ -887,9 +911,13 @@ describe("AppDefinition catalog", () => {
       "google-workspace-search",
     ];
     for (const slug of googleWorkspaceMcpSlugs) {
-      const prerequisite = APP_DEFINITIONS.find(
-        (app) => app.slug === slug,
-      )?.setupPrerequisite;
+      const app = APP_DEFINITIONS.find((app) => app.slug === slug)!;
+      if (app.methods.some(method => method.transport === "rest_api")) {
+        expect(app.setupPrerequisite, slug).toBeUndefined();
+        expect(app.methods.filter(method => method.transport === "mcp_remote").every(method => method.warnings?.some(w => w.includes("Preview")) || method.guidanceMd.includes("MCP")), slug).toBe(true);
+        continue;
+      }
+      const prerequisite = app.setupPrerequisite;
       expect(prerequisite?.actionUrl, slug).toBe(
         "https://developers.google.com/workspace/preview",
       );
@@ -924,7 +952,7 @@ describe("AppDefinition catalog", () => {
       "ticktick",
       "xero",
     ]);
-    expect(APP_STORE_DEFINITIONS).toHaveLength(91);
+    expect(APP_STORE_DEFINITIONS).toHaveLength(95);
     const connectableSlugs = new Set(
       CONNECTABLE_APP_DEFINITIONS.map((entry) => entry.slug),
     );
@@ -1041,6 +1069,7 @@ describe("AppDefinition catalog", () => {
         (method) =>
           method.auth === "oauth" &&
           method.oauthStrategy === undefined &&
+          method.transport === "mcp_remote" &&
           method.capabilityProfile?.key === expected.capability,
       );
       expect(customer, `${expected.profile}:customer-fallback`).toMatchObject({
@@ -1492,7 +1521,7 @@ describe("AppDefinition catalog", () => {
   });
   it("mints AWS credentials instead of placing stored keys in headers", () => {
     const aws = APP_DEFINITIONS.find((app) => app.slug === "aws")!;
-    expect(aws.experimentalFeatureKey).toBe("enableAwsConnector");
+    expect(aws.experimentalFeatureKey).toBeUndefined();
     for (const method of aws.methods) {
       expect(method).toMatchObject({ transport: "mcp_remote", auth: "api_key", credentialMinter: "aws_mcp" });
       expect(method.keyPlacement).toBeUndefined();
