@@ -1,3 +1,4 @@
+import { assertMcpProxyAllowed } from "../mcp-proxy-policy.js";
 import type { ActorInfo } from "./types.js";
 import { oauthConfig } from "./oauth/metadata.js";
 import { remoteEndpoint } from "./connection-methods.js";
@@ -114,6 +115,7 @@ export function createConnectionCredentialAccess(db: Db, { secrets, audit, verce
     actor?: ActorInfo,
     options: { forceRefresh?: boolean } = {},
   ): Promise<Record<string, string>> {
+    assertMcpProxyAllowed(connection);
     if (connection.credentialSource === "vercel_connect") {
       const grant = await vercelGrantForConnection(connection, actor);
       return resolveVercelCredentialHeaders(connection, grant, options);

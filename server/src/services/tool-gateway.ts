@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled, isThirdPartyMcpProxyConnection } from "./mcp-proxy-policy.js";
 import type { runPromptInjectionProvider } from "./prompt-injection-provider.js";
 import { promptInjectionPreventionService } from "./prompt-injection-prevention.js";
 import { adapterExecutionControls } from "./adapter-execution-control.js";
@@ -1448,6 +1449,7 @@ export function createToolGatewayService(
     const eligibleRows = rows.filter(
       ({ catalogEntry, connection, application }) =>
         (!featureSettings || isConnectorFeatureEnabled(getAppDefinitionForApplicationKey(application.applicationKey), featureSettings)) &&
+        !(thirdPartyMcpProxiesDisabled() && isThirdPartyMcpProxyConnection(connection)) &&
         !isRetiredComposioConnection(connection) &&
         !(nativeProviderCatalogFor(connection) && !nativeProviderCatalogFor(connection)!.isCurrentEntry(catalogEntry)) &&
         !(isRailwayEndpoint(connection.config.url) && (isRailwayToolBlocked(catalogEntry.toolName) || (normalizeRailwayToolName(catalogEntry.toolName).startsWith(RAILWAY_TOOL_PREFIX) && connection.config.railwayApiStatus !== "available"))) &&
@@ -4945,6 +4947,9 @@ export function createToolGatewayService(
   ): Promise<unknown> {
     if (tool.providerType !== "mcp_remote_http" && tool.providerType !== "provider_rest") return parameters;
     const { connection, entry } = await resolveConnectedRemoteTool(session, tool);
+    if (thirdPartyMcpProxiesDisabled() && isThirdPartyMcpProxyConnection(connection)) {
+      throw new ToolGatewayHttpError(403, "Third-party MCP proxies are disabled on this instance", "third_party_mcp_proxy_disabled");
+    }
     // Recheck consent before cache/replay lookup, using the connection already
     // loaded for argument governance. A revoked scope cannot replay old data.
     const scopeGuard = nativeProviderCatalogFor(connection)?.isToolGranted

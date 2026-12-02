@@ -1,3 +1,4 @@
+import { appWithoutThirdPartyMcpProxies, assertMcpProxyAllowed } from "./mcp-proxy-policy.js";
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
 import { createConnectionCredentialValidation } from "./tool-access/connections/credential-validation.js";
 import { createConnectionGrants } from "./tool-access/connections/grants.js";
@@ -761,6 +762,8 @@ export function toolAccessService(
     return cachedCloudConnector;
   };
   async function appForConnectionSetup(app: AppDefinition): Promise<AppDefinition> {
+    app = appWithoutThirdPartyMcpProxies(app);
+    if (!app.methods.length) throw forbidden("Third-party MCP proxies are disabled on this instance", { code: "third_party_mcp_proxy_disabled" });
     if (!app.methods.some((method) => isPaperclipCloudConnectorStrategy(method.oauthStrategy))) {
       return app;
     }
@@ -1742,6 +1745,7 @@ export function toolAccessService(
     const method = galleryEntry
       ? connectionMethodFor(galleryEntry, inferredMethodKey)
       : null;
+    assertMcpProxyAllowed({ credentialSource: input.credentialSource, config: { sourceTemplateKey: galleryEntry?.slug, url: input.link ?? method?.defaults?.serverUrl, oauth: { strategy: method?.oauthStrategy } } });
     const remoteMcpConnector = isRemoteMcpConnectorMethod(galleryEntry?.slug, method?.key);
     await assertExperimentalConnectorSetupEnabled(galleryEntry?.slug, Boolean(
       input.reconnectConnectionId && requestedResumeConnection?.status !== "draft"
@@ -4479,6 +4483,7 @@ export function toolAccessService(
       const config = normalizeGoogleSheetsRobotConnectionConfig(
         input.config ?? input.transportConfig ?? {},
       );
+      assertMcpProxyAllowed({ config, transportConfig: input.transportConfig });
       await assertConnectorConnectionSetupEnabled({ config, applicationId, companyId });
       // Validate company-scoped references before touching a caller-supplied
       // network endpoint. Besides failing fast, this keeps cross-company
@@ -4591,6 +4596,7 @@ export function toolAccessService(
       let config = normalizeGoogleSheetsRobotConnectionConfig(
         input.config ?? input.transportConfig ?? existing.config,
       );
+      if (input.enabled !== false) assertMcpProxyAllowed({ config, transportConfig: input.transportConfig, credentialSource: existing.credentialSource });
       if (input.config?.methodConfig !== undefined && typeof config.sourceTemplateKey === "string") {
         const app = getConnectableAppDefinition(config.sourceTemplateKey);
         if (app) normalizeConnectionMethodConfig(connectionMethodForConnection(app, { ...existing, config }), asRecord(config.methodConfig));

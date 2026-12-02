@@ -1,3 +1,4 @@
+import { assertMcpProxyAllowed } from "../../mcp-proxy-policy.js";
 import type { ActorInfo } from "../types.js";
 import { createOAuthClientProtocol, storedOAuthTokenEndpointAuthMethod } from "./client.js";
 import { oauthConfig, normalizeOauthScopes, resolveGrantedOauthScopes } from "./metadata.js";
@@ -48,6 +49,7 @@ export function createOAuthGrantRefresh(db: Db, { now, store, leases, currentClo
       input.connectionId,
       input.companyId,
     );
+    assertMcpProxyAllowed(connection);
     const initialGrant = await getOAuthGrantRow(input);
     const oauth = oauthConfig(connection);
     const oauthProvider =

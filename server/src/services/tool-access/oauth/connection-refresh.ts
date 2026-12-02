@@ -1,3 +1,4 @@
+import { assertMcpProxyAllowed } from "../../mcp-proxy-policy.js";
 import type { ActorInfo } from "../types.js";
 import { createOAuthClientProtocol, storedOAuthTokenEndpointAuthMethod } from "./client.js";
 import { oauthConfig, normalizeOauthScopes } from "./metadata.js";
@@ -366,6 +367,7 @@ const oauthRefreshFlights = new Map<string, Promise<unknown>>();
       heartbeatRunId?: string | null;
     },
   ): Promise<typeof toolConnections.$inferSelect> {
+    assertMcpProxyAllowed(connection);
     const oauth = oauthConfig(connection);
     if (
       typeof oauth.tokenUrl !== "string" ||

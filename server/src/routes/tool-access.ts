@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled } from "../services/mcp-proxy-policy.js";
 import { googlePushService, googlePushSetupSchema } from "../services/connectors/google-workspace-api/push.js";
 import { isCrossSiteOAuthCallbackNavigation, oauthCallbackInterstitialHtml } from "../lib/oauth-browser-return.js";
 import { aiConnectionRouterPluginKey } from "@paperclipai/shared";
@@ -815,7 +816,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     assertBoard(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const advertisedProfiles = options.paperclipCloudConnector === undefined
+    const advertisedProfiles = thirdPartyMcpProxiesDisabled() ? [] : options.paperclipCloudConnector === undefined
       ? await paperclipCloudConnectorCapabilitiesFromEnv()
       : options.paperclipCloudConnector
         ? await options.paperclipCloudConnector.getCapabilities()
@@ -837,6 +838,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       if (details?.code !== "oauth_redirect_origin_unsupported") throw error;
     }
     res.json({
+      thirdPartyMcpProxiesAllowed: !thirdPartyMcpProxiesDisabled(),
       ...(oauthCallbackUrl ? { oauthCallbackUrl } : {}),
       capabilities: await describeConnectionCreateCapabilities(req, companyId),
       credentialSources: {
@@ -855,7 +857,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       apps: [...APP_STORE_DEFINITIONS.filter((app) => (settings.enableMemoryConnectors || !isMemoryConnectorId(app.slug))
         && isConnectorFeatureEnabled(app, settings)).map((app) =>
         appWithPaperclipCloudConnectorAvailability(app, advertisedProfiles)
-      ), ...await aiConnectionRouterService(db).catalog()],
+      ).filter(app => app.methods.length > 0), ...await aiConnectionRouterService(db).catalog()],
     });
   });
 

@@ -961,6 +961,26 @@ describeEmbeddedPostgres("tool access service", () => {
     await tempDb?.cleanup();
   });
 
+  it("disables third-party proxy gallery, setup and raw URLs while preserving native Google APIs", async () => {
+    vi.stubEnv("PAPERCLIP_DISABLE_THIRD_PARTY_MCP_PROXIES", "true");
+    const company = await createCompany(db);
+    const service = createTestToolAccessService(db);
+    const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async () => { throw Error("No hosted request allowed"); });
+    const response = await request(createRouteApp(db)).get(`/api/companies/${company.id}/tools/gallery`);
+    expect(response.status).toBe(200);
+    expect(response.body.thirdPartyMcpProxiesAllowed).toBe(false);
+    expect(response.body.apps.some((app: {slug: string}) => ["composio", "zapier"].includes(app.slug))).toBe(false);
+    const gmail = response.body.apps.find((app: {slug: string}) => app.slug === "gmail");
+    expect(gmail.methods.some((method: {key: string}) => method.key === "customer-workspace-api")).toBe(true);
+    expect(response.body.apps.flatMap((app: {methods: unknown[]}) => app.methods).some((method: {oauthStrategy?: string}) => method.oauthStrategy === "paperclip_cloud_connector")).toBe(false);
+    expect(response.body.credentialSources.vercelConnect.available).toBe(false);
+    await expect(service.connectGalleryApp(company.id, { galleryKey: "zapier", connectionMethodKey: "generated-url" })).rejects.toMatchObject({ status: 403 });
+    await expect(service.connectGalleryApp(company.id, { link: "https://mcp.composio.dev/mcp" })).rejects.toMatchObject({ status: 403 });
+    const direct = await service.connectGalleryApp(company.id, { galleryKey: "gmail", connectionMethodKey: "customer-workspace-api", grantKind: "organization", saveDraft: true });
+    expect(direct.connection.transport).toBe("rest_api");
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
   async function waitForBlockedMembershipUpdate() {
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const [waiting] = await db.execute<{ waiting: boolean }>(sql`

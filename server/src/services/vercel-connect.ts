@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled } from "./mcp-proxy-policy.js";
 import { createHash } from "node:crypto";
 import {
   ConnectError,
@@ -82,14 +83,15 @@ export function vercelConnectIntegrationStatus(env: NodeJS.ProcessEnv = process.
   authentication: "workload_oidc" | "access_token" | null;
   manageUrl: string;
 } {
+  const disabled = thirdPartyMcpProxiesDisabled(env);
   const integrationEnabled = enabled(env.PAPERCLIP_VERCEL_CONNECT_ENABLED);
   const hasAccessToken = Boolean(env.PAPERCLIP_VERCEL_CONNECT_ACCESS_TOKEN?.trim());
   const hasWorkloadOidc = Boolean(env.VERCEL_OIDC_TOKEN?.trim());
   return {
-    enabled: integrationEnabled,
-    // Resolution stays available for existing connections when new setup is
-    // disabled. The feature flag gates creation, not already-authorized calls.
-    configured: hasWorkloadOidc || hasAccessToken,
+    enabled: !disabled && integrationEnabled,
+    // The Vercel setup flag alone preserves existing resolution. The separate
+    // instance proxy policy blocks both creation and existing resolution.
+    configured: !disabled && (hasWorkloadOidc || hasAccessToken),
     authentication: hasWorkloadOidc ? "workload_oidc" : hasAccessToken ? "access_token" : null,
     manageUrl: "https://vercel.com/connect",
   };

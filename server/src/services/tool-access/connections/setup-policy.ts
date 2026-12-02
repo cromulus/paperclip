@@ -1,3 +1,4 @@
+import { assertMcpProxyAllowed } from "../../mcp-proxy-policy.js";
 import { getAppDefinitionForApplicationKey, isConnectorFeatureEnabled } from "@paperclipai/shared";
 import { isMemoryConnectorId } from "@paperclipai/shared";
 import { instanceSettingsService } from "../../instance-settings.js";
@@ -9,6 +10,7 @@ import { forbidden, unprocessable } from "../../../errors.js";
 import { isRetiredComposioConnection, RETIRED_COMPOSIO_MESSAGE } from "@paperclipai/shared";
 
 export function assertSupportedConnection(connection: typeof toolConnections.$inferSelect) {
+  assertMcpProxyAllowed(connection);
   if (isRetiredComposioConnection(connection)) {
     throw unprocessable(RETIRED_COMPOSIO_MESSAGE, { code: "composio_broker_retired" });
   }
@@ -28,6 +30,7 @@ export function createConnectionSetupPolicy(db: Db) {
   }
 
   async function assertConnectorConnectionSetupEnabled(connection: { config?: Record<string, unknown>; transportConfig?: Record<string, unknown>; applicationId?: string; companyId?: string; status?: string }, applicationKey?: unknown) {
+    assertMcpProxyAllowed(connection);
     let resolvedApplicationKey = applicationKey;
     if (resolvedApplicationKey == null && connection.applicationId && connection.companyId) {
       const [application] = await db.select({ applicationKey: toolApplications.applicationKey })

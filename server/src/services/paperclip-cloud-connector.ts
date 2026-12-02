@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled, appWithoutThirdPartyMcpProxies } from "./mcp-proxy-policy.js";
 import { SLACK_MANAGER_SCOPES, ASANA_CONNECTOR_SCOPES, isAsanaConnectorProfileId, type AsanaConnectorProfileId } from "@paperclipai/shared";
 import {
   createDecipheriv,
@@ -198,7 +199,7 @@ export class PaperclipCloudConnectorError extends Error {
 export function paperclipCloudConnectorConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): PaperclipCloudConnectorConfig | null {
-  if (env.NMC_DISABLE_HOSTED_CONNECTORS === "true") return null;
+  if (thirdPartyMcpProxiesDisabled(env)) return null;
   const localIdentity = loadPaperclipCloudConnectorIdentity();
   const legacyConfigured = [
     env.PAPERCLIP_ID_CONNECTOR_INSTANCE_ID,
@@ -595,6 +596,7 @@ export function appWithPaperclipCloudConnectorAvailability(
   app: AppDefinition,
   profiles: readonly string[],
 ): AppDefinition {
+  app = appWithoutThirdPartyMcpProxies(app);
   const enabledProfiles = new Set(profiles);
   const methods = app.methods.filter((method) =>
     !isPaperclipCloudConnectorStrategy(method.oauthStrategy)

@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled } from "./mcp-proxy-policy.js";
 import {
   createHash,
   createPrivateKey,
@@ -139,7 +140,7 @@ export async function startPaperclipCloudConnectorEnrollment(input: {
   env?: NodeJS.ProcessEnv;
   request?: typeof fetch;
 }): Promise<PaperclipCloudConnectorEnrollmentStatus> {
-  if ((input.env ?? process.env).NMC_DISABLE_HOSTED_CONNECTORS === "true") {
+  if (thirdPartyMcpProxiesDisabled(input.env ?? process.env)) {
     throw new Error("Paperclip-hosted connectors are disabled by this instance owner");
   }
   return withEnrollmentMutationLock(() => startPaperclipCloudConnectorEnrollmentUnlocked(input));
@@ -243,7 +244,7 @@ export async function completePaperclipCloudConnectorEnrollment(input: {
   env?: NodeJS.ProcessEnv;
   request?: typeof fetch;
 }): Promise<PaperclipCloudConnectorEnrollmentStatus> {
-  if ((input.env ?? process.env).NMC_DISABLE_HOSTED_CONNECTORS === "true") {
+  if (thirdPartyMcpProxiesDisabled(input.env ?? process.env)) {
     throw new Error("Paperclip-hosted connectors are disabled by this instance owner");
   }
   return withEnrollmentMutationLock(() => completePaperclipCloudConnectorEnrollmentUnlocked(input));
