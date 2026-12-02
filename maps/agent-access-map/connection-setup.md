@@ -426,3 +426,7 @@ routine receipt ledger. It grants no new agent access. See
 [Google API boundaries](../../doc/connections/GOOGLE-NATIVE-APIS.md).
 Verification: controlled OAuth/API, RSA callback and real-Postgres watch lifecycle
 fixtures passed; Google consent, billable API calls and live push remain unverified.
+
+The server-owned MCP proxy policy hides hosted enrollment and rejects broker
+connections when `PAPERCLIP_DISABLE_THIRD_PARTY_MCP_PROXIES=true`; see
+`doc/connections/MCP-PROXY-POLICY.md`. Direct provider/owner-hosted setup remains.

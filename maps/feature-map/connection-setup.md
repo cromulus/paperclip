@@ -318,3 +318,7 @@ no dedicated form; provider Cloud configuration and live consent remain required
 [Setup and boundaries](../../doc/connections/GOOGLE-NATIVE-APIS.md) describe the
 supported actions and deployment prerequisites. Controlled fixtures and builds
 are verification of local behavior, not live Google account qualification.
+
+The server-owned MCP proxy policy hides hosted enrollment and rejects broker
+connections when `PAPERCLIP_DISABLE_THIRD_PARTY_MCP_PROXIES=true`; see
+`doc/connections/MCP-PROXY-POLICY.md`. Direct provider/owner-hosted setup remains.

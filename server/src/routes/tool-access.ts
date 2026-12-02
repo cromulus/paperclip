@@ -1,3 +1,4 @@
+import { thirdPartyMcpProxiesDisabled } from "../services/mcp-proxy-policy.js";
 import { googlePushService, googlePushSetupSchema } from "../services/connectors/google-workspace-api/push.js";
 import { isCrossSiteOAuthCallbackNavigation, oauthCallbackInterstitialHtml } from "../lib/oauth-browser-return.js";
 import { normalizeOAuthProviderError } from "../services/tool-access/oauth/provider-errors.js";
@@ -945,7 +946,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const advertisedProfiles = options.paperclipCloudConnector === undefined
+    const advertisedProfiles = thirdPartyMcpProxiesDisabled() ? [] : options.paperclipCloudConnector === undefined
       ? await paperclipCloudConnectorCapabilitiesFromEnv()
       : options.paperclipCloudConnector
         ? await options.paperclipCloudConnector.getCapabilities()
@@ -969,6 +970,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     const pluginApps = (await loadPluginAppCatalog(db)).definitions;
     const cloudHosted = paperclipGoogleSignInAvailable();
     res.json({
+      thirdPartyMcpProxiesAllowed: !thirdPartyMcpProxiesDisabled(),
       ...(oauthCallbackUrl ? { oauthCallbackUrl } : {}),
       // Full definitions of plugin-provided connectors. Like the built-in
       // definitions the board bundles, they keep methods the gallery entry
@@ -993,7 +995,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         appWithPaperclipCloudConnectorAvailability(app, advertisedProfiles, cloudHosted)
       ), ...pluginApps.map((app) =>
         appWithPaperclipCloudConnectorAvailability(app, advertisedProfiles, cloudHosted)
-      ), ...await aiConnectionRouterService(db).catalog()],
+      ), ...await aiConnectionRouterService(db).catalog()].filter(app => app.methods.length > 0),
     });
   });
 

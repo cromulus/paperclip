@@ -102,6 +102,7 @@ export type ToolTrustRulesResponse = { trustRules: ToolPolicy[] };
 export type ToolPoliciesResponse = { policies: ToolPolicy[] };
 export type ToolProfilesResponse = { profiles: ToolProfileWithDetails[] };
 export type ToolGalleryResponse = {
+  thirdPartyMcpProxiesAllowed?: boolean;
   apps: AppDefinition[];
   /** Full definitions of plugin-provided connectors (gallery entries may hide methods). */
   pluginApps?: AppDefinition[];

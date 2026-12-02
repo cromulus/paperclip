@@ -24,6 +24,7 @@ import { approvedToolReviewCompanies, prepareApprovedToolReview, recoverApproved
 import { toolReviewExpiryService } from "./tool-review-expiry.js";
 import { notifyToolReviewChange, writeToolReviewChange } from "./tool-review-work-notifications.js";
 import { restConnectorFor } from "./connectors/rest-registry.js";
+import { thirdPartyMcpProxiesDisabled, isThirdPartyMcpProxyConnection } from "./mcp-proxy-policy.js";
 import type { runPromptInjectionProvider } from "./prompt-injection-provider.js";
 import { promptInjectionPreventionService } from "./prompt-injection-prevention.js";
 import { adapterExecutionControls } from "./adapter-execution-control.js";
@@ -2038,8 +2039,12 @@ export function createToolGatewayService(
       const pluginApps = await pluginAppCatalogFor(db, connectionRows.map(({ connection }) => connection));
       const featureSettings = connectionRows.some(({ application }) => getAppDefinitionForApplicationKey(application.applicationKey)?.experimentalFeatureKey)
         ? await instanceSettingsService(db).getExperimental() : undefined;
+      const proxyBlockedConnectionIds = thirdPartyMcpProxiesDisabled()
+        ? new Set(connectionRows.filter(({ connection }) => isThirdPartyMcpProxyConnection(connection)).map(({ connection }) => connection.id))
+        : null;
       return rows.filter(
         ({ catalogEntry, connection, application }) =>
+          !proxyBlockedConnectionIds?.has(connection.id) &&
           pluginApps.isAvailable(connectionSourceSlug(connection)) &&
           (!featureSettings || isConnectorFeatureEnabled(getAppDefinitionForApplicationKey(application.applicationKey), featureSettings)) &&
           !isRetiredComposioConnection(connection) &&
@@ -5816,6 +5821,9 @@ export function createToolGatewayService(
       return { parameters, remote: null };
     }
     const { connection, entry, sourceTemplateKey } = await resolveConnectedRemoteTool(session, tool);
+    if (thirdPartyMcpProxiesDisabled() && isThirdPartyMcpProxyConnection(connection)) {
+      throw new ToolGatewayHttpError(403, "Third-party MCP proxies are disabled on this instance", "third_party_mcp_proxy_disabled");
+    }
     // Recheck consent before cache/replay lookup, using the connection already
     // loaded for argument governance. A revoked scope cannot replay old data.
     const scopeGuard = nativeProviderCatalogFor(connection)?.isToolGranted

@@ -1,4 +1,5 @@
 import { writeToolConnectionHealthChange } from "../../tool-connection-health-notifications.js";
+import { assertMcpProxyAllowed } from "../../mcp-proxy-policy.js";
 import type { ActorInfo } from "../types.js";
 import { createOAuthClientProtocol, storedOAuthTokenEndpointAuthMethod } from "./client.js";
 import { deleteGoogleContentWhenAccessEnds } from "../connections/google-content-retention.js";
@@ -382,6 +383,7 @@ const oauthRefreshFlights = new Map<string, Promise<unknown>>();
       heartbeatRunId?: string | null;
     },
   ): Promise<typeof toolConnections.$inferSelect> {
+    assertMcpProxyAllowed(connection);
     await actor?.managementContext?.reauthorize();
     const oauth = oauthConfig(connection);
     if (

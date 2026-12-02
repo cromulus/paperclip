@@ -2,6 +2,7 @@ import { notifyGitHubCredentialChange } from "../../github-connection-notificati
 import { writeToolConnectionHealthChange } from "../../tool-connection-health-notifications.js";
 import type { ActorInfo, DbTransaction } from "../types.js";
 import { withAccountHomeSecretMutationLock } from "@paperclipai/adapter-codex-local/server";
+import { assertMcpProxyAllowed } from "../../mcp-proxy-policy.js";
 import { createOAuthClientProtocol, storedOAuthTokenEndpointAuthMethod } from "./client.js";
 import { oauthConfig, normalizeOauthScopes, resolveGrantedOauthScopes } from "./metadata.js";
 import { GOOGLE_SIGN_IN_CLOUD_ONLY_MESSAGE, googleWorkspaceEffectiveScopes, googleWorkspaceSubmittedScopesIn, isGoogleWorkspaceScopeGrant } from "@paperclipai/shared";
@@ -79,6 +80,7 @@ export function createOAuthGrantRefresh(db: Db, { now, store, leases, currentClo
       input.connectionId,
       input.companyId,
     );
+    assertMcpProxyAllowed(connection);
     const initialGrant = await getOAuthGrantRow(input);
     const oauth = oauthConfig(connection);
     const oauthProvider =

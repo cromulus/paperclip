@@ -1,6 +1,7 @@
 import { assertMcpClientMirrorEnvelope } from "./public-mcp/client-mirror-wire.js";
 import { providerRetryAt } from "./provider-retry-after.js";
 import { SLACK_MANAGER_SCOPES, ASANA_CONNECTOR_SCOPES, appDefinitionForDeployment, isAsanaConnectorProfileId, type AsanaConnectorProfileId } from "@paperclipai/shared";
+import { thirdPartyMcpProxiesDisabled, appWithoutThirdPartyMcpProxies } from "./mcp-proxy-policy.js";
 import {
   createDecipheriv,
   createHash,
@@ -252,7 +253,7 @@ function connectorConfigKey(config: PaperclipCloudConnectorConfig): string {
 export function paperclipCloudConnectorConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): PaperclipCloudConnectorConfig | null {
-  if (env.NMC_DISABLE_HOSTED_CONNECTORS === "true") return null;
+  if (thirdPartyMcpProxiesDisabled(env)) return null;
   const localIdentity = loadPaperclipCloudConnectorIdentity();
   const legacyConfigured = [
     env.PAPERCLIP_ID_CONNECTOR_INSTANCE_ID,
@@ -839,6 +840,7 @@ export function appWithPaperclipCloudConnectorAvailability(
   profiles: readonly string[],
   cloudHosted: boolean,
 ): AppDefinition {
+  app = appWithoutThirdPartyMcpProxies(app);
   const enabledProfiles = new Set(profiles);
   const methods = appDefinitionForDeployment(app, { cloudHosted }).methods.filter((method) =>
     !isPaperclipCloudConnectorStrategy(method.oauthStrategy)
