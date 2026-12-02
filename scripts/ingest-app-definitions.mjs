@@ -1919,6 +1919,10 @@ const reviewedGoogleSlugs = [
   "google-chat",
   "google-people",
   "google-workspace-search",
+  "google-meet",
+  "google-routes",
+  "google-places",
+  "google-translate",
 
 ];
 for (const slug of reviewedGoogleSlugs) {
@@ -2242,13 +2246,17 @@ const reviewReport = {
     };
   }),
 };
+if (definitionsOnly) {
+  apps.splice(0, apps.length, ...fs.readdirSync(out).filter(name => name.endsWith(".json")).sort()
+    .map(name => JSON.parse(fs.readFileSync(path.join(out, name), "utf8"))));
+}
 for (const app of apps) {
   validateApp(app);
   if (parsedCaptures[app.slug] && parsedCaptures[app.slug].length === 0)
     throw new Error(`${app.slug}: capture has no states`);
 }
 fs.mkdirSync(out, { recursive: true });
-for (const app of apps)
+if (!definitionsOnly) for (const app of apps)
   fs.writeFileSync(
     path.join(out, `${app.slug}.json`),
     JSON.stringify(app, null, 2) + "\n",

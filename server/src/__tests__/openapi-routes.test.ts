@@ -55,6 +55,7 @@ const apiPrefixes: Record<string, string> = {
   "company-skill-policy.ts": "/api",
   "connection-intents.ts": "/api",
   "connection-event-wake.ts": "/",
+  "google-push.ts": "/",
   "ephemeral-enrollment.ts": "/api",
   "costs.ts": "/api",
   "dashboard.ts": "/api",
@@ -183,6 +184,9 @@ const explicitOpenApiOperationCoverageExclusions = new Set([
   // Paperclip board/agent credential. It intentionally stays out of the public
   // board API document, while this exact exclusion keeps route coverage honest.
   "POST /api/chat-webhooks/agentmail/{publicId}",
+  // Google Calendar channel credentials or Pub/Sub JWTs authenticate this provider-only callback.
+  // Its contract is documented in doc/connections/GOOGLE-NATIVE-APIS.md.
+  "POST /api/google-push/{connectionId}",
   "POST /api/chat-webhooks/{publicId}/{provider}",
   "POST /api/voice-webhooks/{publicId}/events",
   "POST /api/voice-webhooks/{publicId}/tools",
@@ -221,7 +225,7 @@ function normalizeExpressPath(routePath: string) {
 }
 
 function resolveMountedPath(file: string, prefix: string, routePath: string) {
-  if (file === "connection-event-wake.ts") return routePath;
+  if (file === "connection-event-wake.ts" || file === "google-push.ts") return routePath;
   if (file === "workload-identity.ts" && routePath.startsWith("/oidc/")) return routePath;
   if (file === "agent-setup-progress.ts" && routePath.startsWith("/api/")) return routePath;
   if (file === "public-mcp.ts" && (routePath.startsWith("/mcp/oauth/") || routePath.startsWith("/.well-known/"))) return routePath;
@@ -1388,6 +1392,22 @@ describe("openapi routes", () => {
     ]));
     expect(operation.responses["413"]).toBeDefined();
     expect(operation.description).toContain("save_api_response");
+  });
+
+  it("documents Google notification setup as board-only and keeps provider callbacks separate", () => {
+    const { spec } = loadSpecRoutes();
+    const setup = spec.paths["/api/tool-connections/{connectionId}/google-push"].post;
+    expect(setup["x-paperclip-authorization"]).toEqual({ actor: "board" });
+    expect(setup.security).toEqual([{ BoardSessionAuth: [] }, { BoardApiKeyAuth: [] }]);
+    expect(setup.requestBody.content["application/json"].schema).toMatchObject({
+      additionalProperties: false, required: ["triggerId"], properties: { triggerId: { type: "string", format: "uuid" } },
+    });
+    expect(setup.responses["403"]).toBeDefined();
+    expect(spec.paths["/api/google-push/{connectionId}"]).toBeUndefined();
+    expect(loadActualRoutes().excludedRoutes).toContain("POST /api/google-push/{connectionId}");
+    const activity = spec.paths["/api/companies/{companyId}/dashboard/issue-activity"].get;
+    expect(activity.responses["200"].content["application/json"].schema).toMatchObject({ type: "array", items: { type: "object" } });
+    expect(activity.responses["403"]).toBeDefined();
   });
 
   it("covers the mounted server routes exactly", () => {

@@ -741,7 +741,9 @@ describeEmbeddedPostgres("issue recovery actions", () => {
       expect(waiting, "recovery must contend with the actual operator row lock").toBe(true);
       expect(result).toBeNull();
       const [saved] = await db.select().from(issues).where(eq(issues.id, observed.id));
-      expect(winner).toMatchObject(saved!);
+      const { claimTokenHash: _claimTokenHash, ...publicSaved } = saved!;
+      expect(winner).not.toHaveProperty("claimTokenHash");
+      expect(winner).toMatchObject(publicSaved);
       expect(saved).toMatchObject({
         status: decision === "done" || decision === "cancelled" ? decision : "todo",
         assigneeAgentId: decision === "reassigned" ? managerId : coderId,

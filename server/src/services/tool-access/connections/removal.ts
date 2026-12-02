@@ -2,6 +2,7 @@ import { notifyGitHubCredentialChange } from "../../github-connection-notificati
 import { notifyVoiceChange } from "../../voice/voice-recovery-notifications.js";
 import { notifyChatEndpointWork } from "../../chat-work-notifications.js";
 import { notifyToolConnectionHealth } from "../../tool-connection-health-notifications.js";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "../../delivery-work-notifications.js";
 import { toConnection } from "./projection.js";
 import { createManagedGoogleAccessRemoval } from "./google-access-removal.js";
 import { createAntigravitySignInRemoval } from "../../antigravity-access-removal.js";
@@ -534,6 +535,7 @@ async function removeConnection(
           if (connection.transport === "voice") await notifyVoiceChange(tx, { kind: "connection", id: connection.id });
       await notifyGitHubCredentialChange(tx, connection);
       await notifyToolConnectionHealth(tx, connection);
+      if (asRecord(connection.config.googlePush).enabled === true) await notifyDeliveryWork(tx, DELIVERY_QUEUES.googlePush);
       await tx.select({ id: toolApplications.id }).from(toolApplications)
         .where(and(eq(toolApplications.id, connection.applicationId), eq(toolApplications.companyId, connection.companyId)))
         .for("update");

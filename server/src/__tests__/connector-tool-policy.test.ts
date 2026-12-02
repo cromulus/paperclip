@@ -33,6 +33,15 @@ describe("reviewed connector risk dispatch", () => {
     expect(classifyRisk({ name: "new_tool", annotations: { readOnlyHint: true } }, "braintrust")).toBe("write");
   });
 
+  it("keeps native providers fail-closed while allowing Google's shared source slugs to classify remote tools", () => {
+    for (const source of ["daytona", "unikraft", "1password"]) {
+      expect(classifyRisk({ name: "unknown", annotations: { readOnlyHint: true } }, source)).toBe("destructive");
+    }
+    expect(classifyRisk({ name: "gmail__list_labels" }, "gmail")).toBe("read");
+    expect(classifyRisk({ name: "unlabel_thread", annotations: { readOnlyHint: true } }, "gmail")).toBe("destructive");
+    expect(classifyRisk({ name: "list_events", annotations: { readOnlyHint: true } }, "google-calendar")).toBe("read");
+  });
+
   it("classifies Circleback's sharing and feedback tools as writes the generic verbs miss", () => {
     // Red without the reviewed policy: "share" and "submit" are not generic write verbs.
     expect(classifyRisk({ name: "ShareMeeting" }, "custom")).toBe("read");

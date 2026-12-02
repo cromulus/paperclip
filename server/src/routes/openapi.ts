@@ -1,3 +1,4 @@
+import { googlePushSetupSchema } from "../services/connectors/google-workspace-api/push-schema.js";
 import { createAgentSetupProgressSchema, setAgentSetupChecklistSchema, updateAgentSetupItemSchema, finishAgentSetupSchema } from "@paperclipai/shared";
 import { catalogTeamInstallSchema, catalogTeamPreviewSchema, updateWorkspacePreferenceSchema, issueDocumentBatchQuerySchema } from "@paperclipai/shared";
 import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestationSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
@@ -1480,6 +1481,7 @@ const mcpSkillsBoardOperations = [
 ] as const;
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  "POST /api/tool-connections/{connectionId}/google-push",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -1860,7 +1862,8 @@ function applyDocumentFixups(document: any): any {
     for (const [method, operation] of Object.entries(
       pathItem as Record<string, any>,
     )) {
-      const authLevel = operation["x-paperclip-connection-management"] ? "authenticated" : resolveOperationAuthLevel(method, path);
+      const authLevel = operation["x-paperclip-connection-management"] && !BOARD_ONLY_OPERATIONS.has(operationKey(method, path))
+        ? "authenticated" : resolveOperationAuthLevel(method, path);
       if (authLevel === "public") {
         operation.security = [];
       } else if (authLevel === "agent_run") {
@@ -6708,6 +6711,18 @@ registry.registerPath({
   summary: "Get dashboard data",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/dashboard/issue-activity",
+  tags: ["dashboard"],
+  summary: "Read task activity aggregated into fourteen UTC days",
+  description: "Applies company and task-read access, excludes hidden and harness tasks, and returns counts without task content. Responses are private and not stored by HTTP caches.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.array(z.object({
+    date: z.string(), statusCounts: z.record(z.string(), z.number()), priorityCounts: z.record(z.string(), z.number()),
+  }))), 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({
@@ -13069,6 +13084,19 @@ registerCurrentRoute({
   path: "/api/tool-connections/{connectionId}/sign-in/cancel",
   tags: ["tool-access"],
   summary: "Remove a connection whose first sign-in was cancelled; a connection that ever signed in is left unchanged",
+});
+
+registerCurrentRoute({
+  "x-paperclip-transport": "rest",
+  "x-paperclip-connection-management": "connections:configure",
+  method: "post",
+  path: "/api/tool-connections/{connectionId}/google-push",
+  tags: ["tool-access"],
+  summary: "Configure Google notifications for a separate Gmail or Calendar API connection",
+  description: "Board-only. Requires connection configuration access and a webhook trigger from the same company. Saves watch settings; live organization consent and provider configuration are required before notifications can be delivered. The returned callback authenticates provider deliveries separately from board or agent credentials.",
+  body: googlePushSetupSchema,
+  responses: { 200: r.ok(z.object({ enabled: z.boolean(), status: z.string(), callbackUrl: z.string().url(), triggerId: z.string().uuid() })),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registerCurrentRoute({

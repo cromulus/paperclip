@@ -1,3 +1,4 @@
+import { getConnectableAppDefinition } from "../app-definitions.js";
 import { connectionAgentInstructionsSchema } from "../connection-instructions.js";
 import { isRemoteMcpConnectorMethod } from "../remote-mcp-connectors.js";
 import { APP_DEFINITIONS } from "../app-definitions.generated.js";
@@ -509,9 +510,10 @@ export const connectToolAppSchema = z.object({
   if ((value.grantKind === "agent") !== Boolean(value.subjectAgentId)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["subjectAgentId"], message: "subjectAgentId is required exactly for an agent grant" });
   }
-  if (value.saveDraft && !isRemoteMcpConnectorMethod(value.galleryKey, value.connectionMethodKey)
+  const nativeApiMethod = value.galleryKey && getConnectableAppDefinition(value.galleryKey)?.methods.find(method => method.key === value.connectionMethodKey)?.transport === "rest_api";
+  if (value.saveDraft && !nativeApiMethod && !isRemoteMcpConnectorMethod(value.galleryKey, value.connectionMethodKey)
     && !methodMintsCredentials(value.galleryKey, value.connectionMethodKey)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["saveDraft"], message: "Draft saving requires a remote MCP connector or a method with minted credentials" });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["saveDraft"], message: "Draft saving requires a reviewed API, remote MCP connector, or a method with minted credentials" });
   }
   if (value.authMode && value.galleryKey && !isRemoteMcpConnectorMethod(value.galleryKey, value.connectionMethodKey)) {
     ctx.addIssue({

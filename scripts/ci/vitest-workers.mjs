@@ -28,6 +28,12 @@ export function defaultServerParallelWorkers(lane, cpuCount = resolveAvailableCp
     }
     return Math.min(8, cpuCount - 1);
   }
+  if (lane === "native") {
+    // Each native file starts Runner/provider processes and its own PostgreSQL.
+    // Eight concurrent files can starve real-process deadlines even on large
+    // developer hosts. Keep four files in flight; explicit overrides still work.
+    return Math.min(4, cpuCount);
+  }
   if (lane === "serialized") {
     // Route/authz suites are heavier per fork; keep 3 workers on 4-core runners
     // and scale smoothly to 5 workers on 8-core runners (capped at 6).
@@ -36,7 +42,7 @@ export function defaultServerParallelWorkers(lane, cpuCount = resolveAvailableCp
     if (cpuCount === 4) return 3;
     return Math.min(6, Math.max(3, Math.round((cpuCount * 5) / 8)));
   }
-  throw new Error(`Unknown server worker lane "${lane}". Expected "general" or "serialized".`);
+  throw new Error(`Unknown server worker lane "${lane}". Expected "general", "native", or "serialized".`);
 }
 
 export function resolveServerParallelWorkers(lane, env = process.env) {

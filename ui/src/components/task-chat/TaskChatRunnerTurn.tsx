@@ -21,7 +21,7 @@ import { formatTaskChatTimestamp } from "./task-chat-adapter";
 import { TaskChatRunnerActivityGroup } from "./TaskChatRunnerActivityGroup";
 import { TaskChatSubagentTree } from "./TaskChatSubagentCard";
 import { TaskChatRunHealthBanner, partitionRunHealthItems } from "./TaskChatRunHealthBanner";
-import { TaskChatProtocolCard } from "./TaskChatProtocolCard";
+import { DeferredTaskChatProtocolCard } from "./DeferredTaskChatProtocolCard";
 import { TaskChatPlanPreviewCard } from "./TaskChatPlanPreviewCard";
 import { TaskChatMarker } from "./TaskChatMarker";
 import { TaskChatShimmerScope, useTaskChatShimmer } from "./TaskChatShimmer";
@@ -337,7 +337,7 @@ export function TaskChatRunnerTurn({
               ) : row.kind === "subagent_group" ? (
                 <TaskChatSubagentTree subagents={row.subagents} />
               ) : row.kind === "protocol" ? (
-                <TaskChatProtocolCard
+                <DeferredTaskChatProtocolCard
                   item={row}
                   onRuntimeRequestDecision={onRuntimeRequestDecision}
                 />

@@ -1,4 +1,5 @@
 import { connectionActorUserId } from "../actor.js";
+import { nativeProviderCatalogFor } from "../../native-provider-catalogs.js";
 import type { ActorInfo } from "../types.js";
 import { isPluginAppSlug, isRemoteMcpConnectorMethod } from "@paperclipai/shared";
 import { and, eq } from "drizzle-orm";
@@ -83,7 +84,7 @@ export function createOAuthCatalogCompletion(db: Db, finishGalleryAppConnection:
     // defaults after the user returns from Google.
     // A plugin connector never gets agent access from signing in: an agent or
     // company install is always an explicit operator choice.
-    const preserveEmptyInstalls = Boolean(existingAppProfile)
+    const preserveEmptyInstalls = Boolean(existingAppProfile) || Boolean(nativeProviderCatalogFor(input.connection))
       || isPluginAppSlug(input.connection.config.sourceTemplateKey)
       || input.connection.config.sourceTemplateKey === "google-workspace"
       || isRemoteMcpConnectorMethod(

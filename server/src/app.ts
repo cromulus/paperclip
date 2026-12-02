@@ -9,6 +9,7 @@ import { nativeRunMcpRoutes } from "./routes/native-run-mcp.js";
 import { connectionEventWakeRoutes } from "./routes/connection-event-wake.js";
 import { registerGitHubReviewProjectionWork } from "./services/chat-channels/github/review-projection-work.js";
 import { finishServiceShutdown } from "./shutdown.js";
+import { googlePushRoutes } from "./routes/google-push.js";
 import { promptInjectionPreventionRoutes } from "./routes/prompt-injection-prevention.js";
 import { voiceSessionRoutes, voiceWebhookRoutes } from "./routes/voice-sessions.js";
 import { eq } from "drizzle-orm";
@@ -506,6 +507,7 @@ export async function createApp(
     allowedHostnames: string[];
     bindHost: string;
     authPublicBaseUrl?: string;
+    webhookPublicBaseUrl?: string;
     chatWebhookPublicBaseUrl?: string;
     authReady: boolean;
     companyDeletionEnabled: boolean;
@@ -657,7 +659,8 @@ export async function createApp(
       && ["127.0.0.1", "localhost", "::1"].includes(opts.bindHost ?? "")
       && Number.isInteger(opts.serverPort) && opts.serverPort! > 0
       ? `http://${opts.bindHost === "::1" ? "[::1]" : opts.bindHost}:${opts.serverPort}` : null,
-    webhookPublicBaseUrl: opts.chatWebhookPublicBaseUrl,
+    webhookPublicBaseUrl:
+      opts.chatWebhookPublicBaseUrl ?? opts.webhookPublicBaseUrl,
     resolveNativeQuestion: (interaction) =>
       deliverNativeQuestionResponse(db, interaction),
     storage: opts.storageService,
@@ -669,6 +672,7 @@ export async function createApp(
   // board/agent bearer authentication. Mount before actorMiddleware so its
   // per-session Bearer cannot be mistaken for an agent API key.
   app.use(voiceWebhookRoutes(db, chatChannels.voice));
+  app.use(googlePushRoutes(db, opts.webhookPublicBaseUrl));
   app.use(
     actorMiddleware(db, {
       deploymentMode: opts.deploymentMode,
@@ -697,7 +701,10 @@ export async function createApp(
     isBackgroundWorkEnabled: () => !isWarmStandby() && !isIdleTaskDrainActive(),
     heartbeat: connectionIntentHeartbeat,
     storage: opts.storageService,
-    publicBaseUrl: opts.chatWebhookPublicBaseUrl ?? opts.authPublicBaseUrl,
+    publicBaseUrl:
+      opts.webhookPublicBaseUrl ??
+      opts.chatWebhookPublicBaseUrl ??
+      opts.authPublicBaseUrl,
   });
   app.use(emailWebhookRoutes(emailChannels));
   app.locals.fastResponses = fastResponseService(db, {

@@ -397,3 +397,32 @@ Policy: `tools:manage_connections`; [shared management policy](../../doc/plans/2
 Evidence: `source-only` — [route](../../server/src/routes/tool-access.ts); reviewed in the working tree based on the source commit above.
 Verification: `not-run` — individual operation not executed in this audit; shared authorization and representative family flows are exercised by the authenticated integration suite. Follow the route schema, inspect persistence/audit, and assert owner, scope and revoked-authority denial.
 Gaps: This individual operation has source review but no recorded HTTP verification. Provider availability and live setup remain unqualified.
+
+### Google Workspace standard APIs
+
+Source addition (2026-11-24): the existing Google Workspace app also offers
+`customer-workspace-api`, a native REST/OAuth method for Gmail, Calendar, Drive
+and Docs. Existing OAuth vault, refresh, installation and action-policy controls
+remain authoritative. Service selection bounds requested scopes; actual provider
+consent bounds indexed tools and dispatch. The server maps typed operations to
+fixed Google API endpoints. Agents use the existing run-scoped MCP gateway;
+they do not receive provider refresh tokens or an unrestricted HTTP tool.
+Gmail writes create drafts only. Docs edits require a revision. Existing preview
+MCP connections remain available. See the [connector playbook](../../doc/connections/CONNECTOR-PLAYBOOK.md).
+Verification: `not-run` for live Google account authorization and invocation.
+Controlled OAuth/provider fixtures establish local contracts only.
+
+Source addition (2026-11-27): Gmail, Calendar, Drive and Docs also have separate
+native OAuth methods. Contacts, Sheets, Slides, Meet and read-only Workspace
+Search have native API methods; Routes, Places and Translate use separate API
+keys. Each connection retains its own installation and action policy. Namespace
+checks prevent a Calendar/Maps/Meet connection from invoking Gmail even with
+broader upstream consent. Granted scopes are rechecked before cached replay.
+`POST /api/tool-connections/{connectionId}/google-push` is board-only and requires
+connection configuration permission. Provider-authenticated
+`POST /api/google-push/{connectionId}` selects a persisted same-company routine,
+rechecks the organization grant and dispatches metadata through the ordinary
+routine receipt ledger. It grants no new agent access. See
+[Google API boundaries](../../doc/connections/GOOGLE-NATIVE-APIS.md).
+Verification: controlled OAuth/API, RSA callback and real-Postgres watch lifecycle
+fixtures passed; Google consent, billable API calls and live push remain unverified.

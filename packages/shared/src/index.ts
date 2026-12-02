@@ -1452,6 +1452,7 @@ export type {
   LiveEvent,
   LiveDeliveryClientMessage,
   LiveDeliveryServerMessage,
+  DashboardIssueActivityDay,
   DashboardRunActivityDay,
   DashboardSummary,
   TimelineActorType,
